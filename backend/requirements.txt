@@ -1,0 +1,33 @@
+# Core web framework
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+
+# Configuration & validation
+pydantic-settings>=2.6.0,<3.0.0
+
+# Database, PostGIS & migrations (Psycopg 3)
+SQLAlchemy>=2.0.36,<3.0.0
+psycopg[binary]>=3.2.0,<4.0.0
+GeoAlchemy2>=0.15.2,<1.0.0
+alembic>=1.14.0,<2.0.0
+
+# Authentication & security
+argon2-cffi>=23.1.0,<26.0.0
+PyJWT>=2.9.0,<3.0.0
+email-validator>=2.2.0,<3.0.0
+
+# Reporting, Hindi Devanagari shaping & safe HTML parsing
+reportlab>=4.2.0,<5.0.0
+uharfbuzz>=0.43.0
+fonttools>=4.55.0
+pillow>=11.0.0
+pypdfium2>=4.30.0
+beautifulsoup4>=4.12.0,<5.0.0
+
+# Redis cache & background worker queue
+redis>=6.1.0,<8.0.0
+celery>=5.4.0,<6.0.0
+
+# Testing
+pytest>=8.3.0,<10.0.0
+httpx>=0.28.0,<1.0.0

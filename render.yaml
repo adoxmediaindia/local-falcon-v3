@@ -1,0 +1,75 @@
+# LOCAL FALCON V3 — Render Free Blueprint (FastAPI Backend Only)
+# Database: Use external Supabase Free PostgreSQL + PostGIS via DATABASE_URL
+#           (do NOT provision Render Free Postgres — it expires after 30 days).
+# Cache:    Use external Upstash Free Redis (rediss://...) via REDIS_URL.
+# Note:     Render Free has NO background worker, 512 MB RAM, ephemeral disk,
+#           and spins down after 15 min idle. Run 1 Uvicorn worker only.
+
+services:
+  - type: web
+    name: local-falcon-v3-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/v1/health
+    autoDeploy: false
+    envVars:
+      - key: APP_NAME
+        value: LOCAL FALCON V3 API
+      - key: APP_VERSION
+        value: 0.1.0
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: API_V1_PREFIX
+        value: /api/v1
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FORMAT
+        value: json
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: POSTGIS_REQUIRED
+        value: "true"
+      - key: POSTGIS_SRID
+        value: "4326"
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "5"
+      - key: REPORTS_DIR
+        value: /app/storage/reports
+      - key: DEFAULT_DEMAND_MULTIPLIER
+        value: "0.70"
+      # Replace with your exact Vercel production URL (comma-separated if adding custom domain)
+      - key: CORS_ORIGINS
+        value: https://YOUR-VERCEL-APP.vercel.app
+      - key: CORS_ALLOW_CREDENTIALS
+        value: "true"
+      # Set these secret values manually in Render Dashboard (never commit secrets!)
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATAFORSEO_LOGIN
+        sync: false
+      - key: DATAFORSEO_PASSWORD
+        sync: false
+      - key: OVERPASS_API_URL
+        value: https://overpass-api.de/api/interpreter
+      - key: NOMINATIM_API_URL
+        value: https://nominatim.openstreetmap.org
+      - key: PROVIDER_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: PROVIDER_MAX_RETRIES
+        value: "1"
+      - key: PROVIDER_USER_AGENT
+        value: LocalFalconV3/0.1 (AdoxMedia)

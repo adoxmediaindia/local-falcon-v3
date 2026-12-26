@@ -1,0 +1,51 @@
+# LOCAL FALCON V3 — Isolated Local Development PostGIS Database
+# Uses host port 5433 (bound to 127.0.0.1 only) so it never conflicts with
+# an existing local PostgreSQL 18 service listening on port 5432.
+#
+# Usage:
+#   docker compose --env-file backend/.env up -d postgres
+#
+# No credentials are hardcoded in this file. Set POSTGRES_PASSWORD (and
+# matching DATABASE_URL) inside your Git-ignored backend/.env file.
+
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    container_name: local-falcon-v3-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-local_falcon_v3}
+      POSTGRES_USER: ${POSTGRES_USER:-local_falcon_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/.env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - local_falcon_v3_pgdata:/var/lib/postgresql/data
+      - ./backend/docker/init/01-enable-postgis.sql:/docker-entrypoint-initdb.d/01-enable-postgis.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: local-falcon-v3-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "100"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    volumes:
+      - local_falcon_v3_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  local_falcon_v3_pgdata:
+    name: local_falcon_v3_pgdata
+  local_falcon_v3_redisdata:
+    name: local_falcon_v3_redisdata
