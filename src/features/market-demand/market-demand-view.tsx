@@ -101,11 +101,15 @@ export function MarketDemandView() {
             <div className="p-6">
               <EmptyState
                 icon={TrendingUp}
-                title={t.modules.marketDemand.emptyTitle}
+                title={
+                  locale === "hi"
+                    ? "कीवर्ड वॉल्यूम प्रदाता कॉन्फ़िगर नहीं है"
+                    : "Keyword volume provider not configured"
+                }
                 description={
                   locale === "hi"
-                    ? "कोई सत्यापित कीवर्ड खोज मात्रा उपलब्ध नहीं है। DataForSEO क्रेडेंशियल कॉन्फ़िगर होने पर वास्तविक अनुमान यहाँ दिखेंगे।"
-                    : "No verified keyword demand metrics yet. Connect DataForSEO credentials in the backend to populate real monthly search volume and website demand ranges."
+                    ? "कोई सत्यापित कीवर्ड खोज मात्रा उपलब्ध नहीं है। DataForSEO क्रेडेंशियल कॉन्फ़िगर होने पर वास्तविक मासिक खोज मात्रा और अनुमानित वेबसाइट मांग यहाँ दिखेंगे।"
+                    : "Keyword volume provider not configured. Add DataForSEO credentials in the backend environment to retrieve real monthly search volume and estimated website demand ranges. Values are never fabricated."
                 }
                 action={
                   <Button asChild>

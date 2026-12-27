@@ -434,3 +434,210 @@ def test_ownership_isolation_and_history_pagination(
         ).status_code
         == 422
     )
+
+
+def test_overpass_falls_back_to_nominatim_when_mirrors_fail(monkeypatch) -> None:
+    """When Overpass mirrors return HTTP 429, Nominatim bounded POI fallback succeeds honestly."""
+    from unittest.mock import MagicMock
+    from app.core.cache import provider_cache
+    from app.providers.overpass_provider import OverpassBusinessDiscoveryProvider
+
+    provider_cache.clear()
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        APP_ENV="test",
+        OVERPASS_API_URL="https://overpass-primary.invalid/api/interpreter",
+        NOMINATIM_API_URL="https://nominatim.invalid",
+        PROVIDER_TIMEOUT_SECONDS=5.0,
+    )
+    provider = OverpassBusinessDiscoveryProvider(settings)
+
+    overpass_429 = MagicMock(status_code=429)
+    nominatim_ok = MagicMock(
+        status_code=200,
+        json=lambda: [
+            {
+                "osm_type": "node",
+                "osm_id": 123456,
+                "name": "Jaipur Smile Clinic",
+                "display_name": "Jaipur Smile Clinic, MI Road, Jaipur, Rajasthan, India",
+                "lat": "26.9150",
+                "lon": "75.7900",
+                "category": "amenity",
+                "type": "dentist",
+                "address": {"road": "MI Road", "city": "Jaipur", "state": "Rajasthan"},
+                "extratags": {"phone": "+91-141-2222222"},
+            }
+        ],
+    )
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, data=None):
+            return overpass_429
+
+        def get(self, url, params=None):
+            return nominatim_ok
+
+    monkeypatch.setattr("app.providers.overpass_provider.httpx.Client", _FakeClient)
+    monkeypatch.setattr("app.providers.overpass_provider.time.sleep", lambda _s: None)
+
+    results = provider.discover_radius(
+        f"dental-{uuid4().hex[:6]}",
+        latitude=26.9124,
+        longitude=75.7873,
+        radius_km=5,
+        limit=10,
+    )
+    assert len(results) == 1
+    assert results[0].business_name == "Jaipur Smile Clinic"
+    assert results[0].source == "osm_nominatim"
+    assert results[0].source_record_id == "node/123456"
+    assert results[0].phone == "+91-141-2222222"
+
+
+def test_search_reports_keyword_provider_not_configured_and_admin_gis_gap(
+    search_client: TestClient,
+    search_settings: Settings,
+    cleanup_ids: dict[str, list[UUID]],
+) -> None:
+    from unittest.mock import patch
+    from app.providers.base import DiscoveredBusiness, ProviderHealth
+
+    _, headers = _create_user_and_bearer(search_settings, cleanup_ids)
+
+    # 1. Radius search succeeds independently even when keyword volume provider is unconfigured
+    cr = search_client.post(
+        "/api/v1/search",
+        headers=headers,
+        json={
+            "keyword": "dental",
+            "targeting_mode": "radius",
+            "latitude": 26.9124,
+            "longitude": 75.7873,
+            "radius_km": 5,
+            "language": "en",
+        },
+    )
+    assert cr.status_code == 201
+    sid = cr.json()["id"]
+    cleanup_ids["searches"].append(UUID(sid))
+
+    class _UnconfiguredKw:
+        def health(self):
+            return ProviderHealth(
+                provider_id="dataforseo_keywords",
+                category="keyword_data",
+                configured=False,
+                enabled=False,
+                attribution="DataForSEO",
+                pricing_model="paid",
+                india_coverage="yes",
+            )
+
+        def fetch_metrics(self, *args, **kwargs):
+            raise AssertionError("Must not call unconfigured keyword provider")
+
+    class _OsmOk:
+        def discover_radius(self, *args, **kwargs):
+            return [
+                DiscoveredBusiness(
+                    business_name="Real OSM Clinic",
+                    category="dentist",
+                    address="MI Road, Jaipur",
+                    city="Jaipur",
+                    district=None,
+                    state="Rajasthan",
+                    latitude=26.913,
+                    longitude=75.788,
+                    phone=None,
+                    email=None,
+                    website_url=None,
+                    source="osm_nominatim",
+                    source_record_id=f"node/{uuid4().hex[:8]}",
+                )
+            ]
+
+    class _Reg:
+        keyword_provider = _UnconfiguredKw()
+        discovery_provider = _OsmOk()
+        website_analyzer = None
+
+    with patch("app.services.search_service.get_provider_registry", return_value=_Reg()):
+        rr = search_client.post(f"/api/v1/search/{sid}/run", headers=headers, json={})
+    assert rr.status_code == 200
+    body = rr.json()
+    assert body["status"] == "completed"
+    assert body["competitors_count"] == 1
+    assert body["metrics_available"] is False
+    assert body["keyword_provider_status"] == "not_configured"
+    assert body["keyword_provider_message"] == "Keyword volume provider not configured"
+    assert "Keyword volume provider not configured" in body["status_message"]
+
+    # 2. Administrative search without polygon GIS reports boundary_gis_unavailable honestly
+    adm = search_client.post(
+        "/api/v1/search",
+        headers=headers,
+        json={
+            "keyword": "dental",
+            "targeting_mode": "administrative",
+            "location_name": f"TestAdmin-{uuid4().hex[:6]}",
+            "location_type": "district",
+            "language": "en",
+        },
+    )
+    assert adm.status_code == 201
+    adm_id = adm.json()["id"]
+    cleanup_ids["searches"].append(UUID(adm_id))
+    cleanup_ids["locations"].append(UUID(adm.json()["location_id"]))
+
+    with patch("app.services.search_service.get_provider_registry", return_value=_Reg()):
+        adm_run = search_client.post(f"/api/v1/search/{adm_id}/run", headers=headers, json={})
+    assert adm_run.status_code == 200
+    adm_body = adm_run.json()
+    assert adm_body["progress_stage"] == "boundary_gis_unavailable"
+    assert adm_body["competitors_count"] == 0
+    assert adm_body["keyword_provider_message"] == "Keyword volume provider not configured"
+    assert "Administrative boundary polygon" in adm_body["discovery_provider_message"]
+
+    # 3. Failed discovery surfaces honest diagnostic error
+    cr_fail = search_client.post(
+        "/api/v1/search",
+        headers=headers,
+        json={
+            "keyword": "dental",
+            "targeting_mode": "radius",
+            "latitude": 26.9124,
+            "longitude": 75.7873,
+            "radius_km": 5,
+        },
+    )
+    fail_id = cr_fail.json()["id"]
+    cleanup_ids["searches"].append(UUID(fail_id))
+
+    class _FailOsm:
+        def discover_radius(self, *args, **kwargs):
+            raise RuntimeError("OSM business discovery unavailable (overpass_http_429).")
+
+    class _FailReg:
+        keyword_provider = _UnconfiguredKw()
+        discovery_provider = _FailOsm()
+        website_analyzer = None
+
+    with patch("app.services.search_service.get_provider_registry", return_value=_FailReg()):
+        fail_run = search_client.post(f"/api/v1/search/{fail_id}/run", headers=headers, json={})
+    assert fail_run.status_code == 200
+    fb = fail_run.json()
+    assert fb["status"] == "failed"
+    assert fb["progress_stage"].startswith("discovery_failed:")
+    assert "overpass" in (fb["discovery_provider_message"] or "").lower()
+    assert fb["keyword_provider_message"] == "Keyword volume provider not configured"
+

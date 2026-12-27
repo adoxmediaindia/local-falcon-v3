@@ -214,7 +214,7 @@ export function SearchHistoryView() {
     setIsRunning(true);
     setActionMessage(null);
     try {
-      await withRefresh(() =>
+      const updated = await withRefresh(() =>
         apiServices.search.runSearch(activeDetailId, {
           analyze_websites: true,
           max_businesses: 20,
@@ -222,8 +222,12 @@ export function SearchHistoryView() {
         })
       );
       setActionMessage({
-        kind: "ok",
-        text: locale === "hi" ? "डेटा प्रोवाइडर विश्लेषण पूर्ण हुआ।" : "Provider analysis completed.",
+        kind: updated.status === "failed" ? "err" : "ok",
+        text:
+          updated.status_message ||
+          (locale === "hi"
+            ? "डेटा प्रोवाइडर विश्लेषण पूर्ण हुआ।"
+            : "Provider analysis completed."),
       });
       setDetailReloadToken((prev) => prev + 1);
       setHistoryReloadToken((prev) => prev + 1);
@@ -429,7 +433,13 @@ export function SearchHistoryView() {
                                 {item.business_type}
                               </Badge>
                               <Badge
-                                variant={item.status === "completed" ? "success" : "warning"}
+                                variant={
+                                  item.status === "completed"
+                                    ? "success"
+                                    : item.status === "failed"
+                                      ? "destructive"
+                                      : "warning"
+                                }
                                 className="capitalize"
                               >
                                 {item.status}
@@ -545,7 +555,13 @@ export function SearchHistoryView() {
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="default">{detailRecord.keyword}</Badge>
                         <Badge
-                          variant={detailRecord.status === "completed" ? "success" : "warning"}
+                          variant={
+                            detailRecord.status === "completed"
+                              ? "success"
+                              : detailRecord.status === "failed"
+                                ? "destructive"
+                                : "warning"
+                          }
                           className="capitalize"
                         >
                           {detailRecord.status}
@@ -702,9 +718,19 @@ export function SearchHistoryView() {
                       ) : (
                         <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-accent-soft p-3 text-xs text-slate-800">
                           <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                          <p className="leading-relaxed">
-                            {detailRecord.status_message || t.search.history.noMetricsNotice}
-                          </p>
+                          <div className="space-y-1">
+                            <p className="font-semibold text-primary">
+                              {detailRecord.keyword_provider_message ||
+                                (locale === "hi"
+                                  ? "कीवर्ड वॉल्यूम प्रदाता कॉन्फ़िगर नहीं है"
+                                  : "Keyword volume provider not configured")}
+                            </p>
+                            <p className="text-[11px] leading-relaxed text-slate-700">
+                              {locale === "hi"
+                                ? "अनुमानित मासिक खोज मात्रा और अनुमानित वेबसाइट मांग केवल सत्यापित डेटा प्रोवाइडर (DataForSEO) से ही दिखाई जाती है। कोई भी मान मनगढ़ंत नहीं बनाया जाता।"
+                                : "Estimated Monthly Search Volume and Estimated Website Demand require verified keyword provider data (DataForSEO). No values are fabricated."}
+                            </p>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -732,11 +758,21 @@ export function SearchHistoryView() {
                       </div>
 
                       {resultsData.competitors.length === 0 ? (
-                        <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                          {locale === "hi"
-                            ? "अभी कोई व्यवसाय परिणाम नहीं मिला। 'विश्लेषण चलाएँ' पर क्लिक करें।"
-                            : "No business records yet. Click 'Run Discovery' to query configured providers."}
-                        </p>
+                        <div className={`rounded-lg border border-dashed p-4 text-center text-xs ${
+                          detailRecord.status === "failed"
+                            ? "border-red-200 bg-red-50 text-red-900"
+                            : "border-border text-muted-foreground"
+                        }`}>
+                          {detailRecord.discovery_provider_message
+                            ? detailRecord.discovery_provider_message
+                            : detailRecord.status === "failed"
+                              ? locale === "hi"
+                                ? "व्यवसाय खोज विफल रही। कृपया 'विश्लेषण चलाएँ' पर क्लिक कर पुनः प्रयास करें।"
+                                : "Business discovery failed. Click 'Run Discovery' to retry."
+                              : locale === "hi"
+                                ? "अभी कोई व्यवसाय परिणाम नहीं मिला। 'विश्लेषण चलाएँ' पर क्लिक करें।"
+                                : "No matching businesses found yet. Click 'Run Discovery' to query OpenStreetMap."}
+                        </div>
                       ) : (
                         <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
                           {resultsData.competitors.map((comp) => {
@@ -752,7 +788,14 @@ export function SearchHistoryView() {
                                       {comp.business_name}
                                     </div>
                                     <div className="mt-0.5 text-[11px] text-muted-foreground">
-                                      {[comp.category, comp.city ?? comp.address, comp.source]
+                                      {[
+                                        comp.category,
+                                        comp.address || comp.city,
+                                        comp.city && comp.address && !comp.address.toLowerCase().includes(comp.city.toLowerCase())
+                                          ? comp.city
+                                          : null,
+                                        comp.source,
+                                      ]
                                         .filter(Boolean)
                                         .join(" · ")}
                                     </div>

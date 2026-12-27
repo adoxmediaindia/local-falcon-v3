@@ -212,6 +212,9 @@ export interface SearchRecordResponse {
   progress_stage?: string | null;
   provider_status: "unavailable" | "partial" | "available";
   status_message: string;
+  keyword_provider_status?: "configured" | "not_configured" | "error";
+  keyword_provider_message?: string | null;
+  discovery_provider_message?: string | null;
   metrics_available: boolean;
   competitors_count: number;
   created_at: string;

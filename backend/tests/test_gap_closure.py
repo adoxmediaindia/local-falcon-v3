@@ -243,7 +243,9 @@ def test_search_marks_failed_when_discovery_errors_and_no_metrics() -> None:
                 registry=fake_reg,
             )
             assert res.status == "failed"
-            assert res.progress_stage == "discovery_failed"
+            assert res.progress_stage is not None
+            assert res.progress_stage.startswith("discovery_failed")
+            assert "Overpass 503" in (res.discovery_provider_message or "")
     finally:
         with Session(engine) as db:
             if sid is not None:

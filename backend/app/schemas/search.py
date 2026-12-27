@@ -167,6 +167,9 @@ class SearchResponse(BaseModel):
     progress_stage: str | None = None
     provider_status: Literal["unavailable", "partial", "available"] = "unavailable"
     status_message: str
+    keyword_provider_status: Literal["configured", "not_configured", "error"] = "not_configured"
+    keyword_provider_message: str | None = None
+    discovery_provider_message: str | None = None
     metrics_available: bool = False
     competitors_count: int = 0
     created_at: datetime

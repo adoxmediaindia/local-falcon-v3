@@ -43,14 +43,27 @@ export function SearchSummaryCard({
   return (
     <div
       role="status"
-      className="space-y-3 rounded-xl border border-blue-200 bg-accent-soft p-4"
+      className={`space-y-3 rounded-xl border p-4 ${
+        record.status === "failed"
+          ? "border-red-200 bg-red-50"
+          : "border-blue-200 bg-accent-soft"
+      }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+          <CheckCircle2
+            className={`mt-0.5 h-4 w-4 shrink-0 ${
+              record.status === "failed" ? "text-red-700" : "text-accent"
+            }`}
+            aria-hidden="true"
+          />
           <div className="min-w-0">
             <h3 className="text-xs font-semibold text-primary">
-              {t.search.summarySavedTitle}
+              {record.status === "failed"
+                ? locale === "hi"
+                  ? "व्यवसाय खोज विफल रही"
+                  : "Discovery failed"
+                : t.search.summarySavedTitle}
             </h3>
             <p className="mt-0.5 text-[11px] leading-relaxed text-slate-700">
               {record.status_message}
@@ -58,7 +71,13 @@ export function SearchSummaryCard({
           </div>
         </div>
         <Badge
-          variant={record.status === "completed" ? "success" : "warning"}
+          variant={
+            record.status === "completed"
+              ? "success"
+              : record.status === "failed"
+                ? "destructive"
+                : "warning"
+          }
           className="shrink-0 capitalize"
         >
           {record.status}
@@ -158,16 +177,17 @@ export function SearchSummaryCard({
         </div>
         <div>
           <dt className="text-muted-foreground">
-            {locale === "hi" ? "डिमांड मेट्रिक्स" : "Demand metrics"}
+            {locale === "hi" ? "डिमांड मेट्रिक्स" : "Keyword Volume"}
           </dt>
           <dd className="font-semibold text-foreground">
             {record.metrics_available
               ? locale === "hi"
                 ? "उपलब्ध"
                 : "Available"
-              : locale === "hi"
-                ? "उपलब्ध नहीं"
-                : "Not available"}
+              : record.keyword_provider_message ||
+                (locale === "hi"
+                  ? "कीवर्ड वॉल्यूम प्रदाता कॉन्फ़िगर नहीं है"
+                  : "Keyword volume provider not configured")}
           </dd>
         </div>
       </dl>
@@ -194,7 +214,19 @@ export function SearchSummaryCard({
             ) : (
               <>
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{locale === "hi" ? "डेटा प्रोवाइडर चलाएँ" : "Run Discovery"}</span>
+                <span>
+                  {record.status === "failed"
+                    ? locale === "hi"
+                      ? "पुनः प्रयास करें"
+                      : "Retry Discovery"
+                    : record.status === "completed"
+                      ? locale === "hi"
+                        ? "पुनः विश्लेषण चलाएँ"
+                        : "Re-run Discovery"
+                      : locale === "hi"
+                        ? "डेटा प्रोवाइडर चलाएँ"
+                        : "Run Discovery"}
+                </span>
               </>
             )}
           </Button>

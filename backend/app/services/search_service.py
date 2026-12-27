@@ -38,9 +38,32 @@ from app.services.demand_service import compute_website_demand, get_demand_multi
 logger = logging.getLogger(__name__)
 
 PENDING_PROVIDER_MESSAGE = (
-    "Search request persisted. External demand and business discovery providers "
-    "are not yet connected, so no search volume or competitor results were generated."
+    "Search request created. Ready to run local business discovery."
 )
+
+KEYWORD_PROVIDER_NOT_CONFIGURED_MESSAGE = "Keyword volume provider not configured"
+
+ADMIN_BOUNDARY_UNAVAILABLE_MESSAGE = (
+    "Administrative boundary polygon data is not loaded for this area yet. "
+    "Use Radius targeting (1–100 km) to discover local businesses without circular approximation."
+)
+
+
+def _compact_stage(prefix: str, detail: str | None) -> str:
+    if not detail:
+        return prefix[:80]
+    sanitized = "".join(
+        ch if ch.isalnum() or ch in ("_", "-", ".", ",", " ") else "_" for ch in detail
+    )
+    sanitized = "_".join(sanitized.split())
+    return f"{prefix}:{sanitized}"[:80]
+
+
+def _extract_stage_detail(stage: str | None, prefix: str) -> str | None:
+    if not stage or not stage.startswith(f"{prefix}:"):
+        return None
+    detail = stage.split(":", 1)[1].strip()
+    return detail.replace("_", " ") if detail else None
 
 
 def _to_location_summary(location: Location | None) -> LocationSummary | None:
@@ -105,17 +128,84 @@ def serialize_search(
     *,
     competitors_count: int = 0,
     metrics_available: bool = False,
+    keyword_provider_configured: bool | None = None,
+    keyword_provider_error: str | None = None,
+    discovery_error: str | None = None,
 ) -> SearchResponse:
-    if metrics_available and competitors_count > 0:
-        provider_status = "available"
-        msg = "Search completed using configured data providers."
-    elif metrics_available or competitors_count > 0 or record.status == "completed":
-        provider_status = "partial"
+    if keyword_provider_configured is None:
+        keyword_provider_configured = get_settings().is_dataforseo_configured
+
+    if metrics_available:
+        kw_status = "configured"
+        kw_msg: str | None = None
+    elif not keyword_provider_configured:
+        kw_status = "not_configured"
+        kw_msg = KEYWORD_PROVIDER_NOT_CONFIGURED_MESSAGE
+    elif keyword_provider_error:
+        kw_status = "error"
+        kw_msg = keyword_provider_error
+    else:
+        kw_status = "configured"
+        kw_msg = "Keyword volume provider returned no metrics for this keyword and location."
+
+    stage_failure_detail = _extract_stage_detail(record.progress_stage, "discovery_failed")
+    effective_discovery_err = discovery_error or stage_failure_detail
+    discovery_msg: str | None = None
+
+    if record.status in ("pending", "queued", "running"):
+        provider_status = "unavailable"
         msg = (
-            "Search executed with available providers. Missing keyword demand metrics "
-            "remain empty rather than fabricated."
-            if not metrics_available
-            else "Demand metrics retrieved from configured keyword provider."
+            "Search analysis is currently running."
+            if record.status == "running"
+            else "Search queued for analysis."
+            if record.status == "queued"
+            else PENDING_PROVIDER_MESSAGE
+        )
+    elif record.status == "failed":
+        provider_status = "unavailable"
+        if effective_discovery_err:
+            discovery_msg = f"Business discovery failed: {effective_discovery_err}."
+        else:
+            discovery_msg = "Business discovery failed. Please retry in a moment."
+        msg = (
+            f"{discovery_msg} {kw_msg}."
+            if kw_msg and kw_status == "not_configured"
+            else discovery_msg
+        )
+    elif record.progress_stage == "boundary_gis_unavailable":
+        provider_status = "partial" if metrics_available else "unavailable"
+        discovery_msg = ADMIN_BOUNDARY_UNAVAILABLE_MESSAGE
+        msg = (
+            f"{ADMIN_BOUNDARY_UNAVAILABLE_MESSAGE} {kw_msg}."
+            if kw_msg and kw_status == "not_configured"
+            else ADMIN_BOUNDARY_UNAVAILABLE_MESSAGE
+        )
+    elif metrics_available and competitors_count > 0:
+        provider_status = "available"
+        msg = f"Found {competitors_count} businesses and keyword demand metrics."
+    elif competitors_count > 0:
+        provider_status = "partial"
+        if kw_status == "not_configured":
+            msg = (
+                f"Found {competitors_count} real businesses from OpenStreetMap. "
+                f"{KEYWORD_PROVIDER_NOT_CONFIGURED_MESSAGE}."
+            )
+        else:
+            msg = (
+                f"Found {competitors_count} real businesses from OpenStreetMap. "
+                f"{kw_msg or 'Keyword volume data unavailable for this query.'}"
+            )
+    elif metrics_available:
+        provider_status = "partial"
+        discovery_msg = "No matching businesses found in OpenStreetMap for this query and area."
+        msg = f"Demand metrics retrieved. {discovery_msg}"
+    elif record.status == "completed":
+        provider_status = "partial"
+        discovery_msg = "No matching businesses found in OpenStreetMap for this keyword and area."
+        msg = (
+            f"{discovery_msg} {KEYWORD_PROVIDER_NOT_CONFIGURED_MESSAGE}."
+            if kw_status == "not_configured"
+            else f"{discovery_msg} {kw_msg or ''}".strip()
         )
     else:
         provider_status = "unavailable"
@@ -142,6 +232,9 @@ def serialize_search(
         progress_stage=record.progress_stage,
         provider_status=provider_status,
         status_message=msg,
+        keyword_provider_status=kw_status,
+        keyword_provider_message=kw_msg,
+        discovery_provider_message=discovery_msg,
         metrics_available=metrics_available,
         competitors_count=competitors_count,
         created_at=record.created_at,
@@ -310,16 +403,34 @@ def run_search_analysis(
 
     # 1. Keyword Demand (DataForSEO if configured — never fabricated)
     has_metrics = False
+    keyword_error: str | None = None
+    kw_health = providers.keyword_provider.health()
+    kw_configured = (
+        bool(kw_health.configured) if kw_health is not None else cfg.is_dataforseo_configured
+    )
+    should_query_kw = True if kw_health is None else kw_configured
+
     loc_name = (
         record.location.name
         if record.location is not None
         else "India"
     )
-    metric_result = providers.keyword_provider.fetch_metrics(
-        record.keyword,
-        location_name=loc_name,
-        language=record.language,
-    )
+    if should_query_kw:
+        try:
+            metric_result = providers.keyword_provider.fetch_metrics(
+                record.keyword,
+                location_name=loc_name,
+                language=record.language,
+            )
+            if kw_health is None and metric_result is not None:
+                kw_configured = True
+        except Exception as exc:
+            metric_result = None
+            keyword_error = f"Keyword volume provider error ({type(exc).__name__})."
+            logger.warning("Keyword provider error for search %s: %s", record.id, type(exc).__name__)
+    else:
+        metric_result = None
+
     if metric_result is not None and metric_result.search_volume_min is not None:
         multiplier = get_demand_multiplier(db, cfg)
         estimate = compute_website_demand(
@@ -348,7 +459,7 @@ def run_search_analysis(
     record.progress_stage = "discovering_businesses"
     db.commit()
 
-    # 2. Business Discovery (real OSM Overpass for radius targeting)
+    # 2. Business Discovery (runs independently from keyword volume provider!)
     existing_source_ids = set(
         db.scalars(
             select(Competitor.source_record_id).where(
@@ -360,6 +471,8 @@ def run_search_analysis(
 
     website_checks_done = 0
     discovery_error: str | None = None
+    admin_boundary_missing = False
+
     if (
         record.targeting_mode == "radius"
         and record.latitude is not None
@@ -380,27 +493,39 @@ def run_search_analysis(
                     continue
 
                 if item.website_url and analyze_websites and website_checks_done < max_website_checks:
-                    analysis = providers.website_analyzer.analyze(item.website_url)
-                    website_checks_done += 1
-                    w_code = analysis.website_status_code
-                    w_label = analysis.website_status_label
-                    opp_cls = analysis.opportunity_classification
-                    analysis_json = {
-                        "reachable": analysis.reachable,
-                        "http_status": analysis.http_status,
-                        "has_ssl": analysis.has_ssl,
-                        "mobile_viewport": analysis.mobile_viewport,
-                        "load_time_ms": analysis.load_time_ms,
-                        "title": analysis.title,
-                        "meta_description": analysis.meta_description,
-                        "has_contact_info": analysis.has_contact_info,
-                        "has_whatsapp_link": analysis.has_whatsapp_link,
-                        "has_enquiry_form": analysis.has_enquiry_form,
-                        "has_product_or_service_info": analysis.has_product_or_service_info,
-                        "issues": analysis.issues,
-                        "robots_allowed": analysis.robots_allowed,
-                    }
-                    verified_at = now
+                    try:
+                        analysis = providers.website_analyzer.analyze(item.website_url)
+                        website_checks_done += 1
+                        w_code = analysis.website_status_code
+                        w_label = analysis.website_status_label
+                        opp_cls = analysis.opportunity_classification
+                        analysis_json = {
+                            "reachable": analysis.reachable,
+                            "http_status": analysis.http_status,
+                            "has_ssl": analysis.has_ssl,
+                            "mobile_viewport": analysis.mobile_viewport,
+                            "load_time_ms": analysis.load_time_ms,
+                            "title": analysis.title,
+                            "meta_description": analysis.meta_description,
+                            "has_contact_info": analysis.has_contact_info,
+                            "has_whatsapp_link": analysis.has_whatsapp_link,
+                            "has_enquiry_form": analysis.has_enquiry_form,
+                            "has_product_or_service_info": analysis.has_product_or_service_info,
+                            "issues": analysis.issues,
+                            "robots_allowed": analysis.robots_allowed,
+                        }
+                        verified_at = now
+                    except Exception as exc:
+                        logger.warning(
+                            "Website analysis skipped for listing (%s)", type(exc).__name__
+                        )
+                        w_code = "unknown"
+                        w_label = "Not Verified"
+                        opp_cls = "Not Verified"
+                        analysis_json = {
+                            "issues": ["Website verification encountered an unexpected error."]
+                        }
+                        verified_at = now
                 elif not item.website_url:
                     w_code = "no_website"
                     w_label = "Website Not Found in Available Data"
@@ -450,15 +575,21 @@ def run_search_analysis(
                 )
                 if item.source_record_id:
                     existing_source_ids.add(item.source_record_id)
-        except RuntimeError as exc:
-            discovery_error = str(exc)
-            logger.warning("Discovery failed for search %s: %s", record.id, exc)
+        except Exception as exc:
+            discovery_error = str(exc) or f"Discovery failed ({type(exc).__name__})"
+            logger.warning("Discovery failed for search %s: %s", record.id, discovery_error)
+    elif record.targeting_mode == "administrative":
+        admin_boundary_missing = True
 
     comp_count_pre, metrics_ok_pre = _counts_for_search(db, record.id)
     if discovery_error and not has_metrics and not metrics_ok_pre and comp_count_pre == 0:
         record.status = "failed"
-        record.progress_percent = 45
-        record.progress_stage = "discovery_failed"
+        record.progress_percent = 100
+        record.progress_stage = _compact_stage("discovery_failed", discovery_error)
+    elif admin_boundary_missing and comp_count_pre == 0:
+        record.status = "completed"
+        record.progress_percent = 100
+        record.progress_stage = "boundary_gis_unavailable"
     else:
         record.status = "completed"
         record.progress_percent = 100
@@ -471,6 +602,9 @@ def run_search_analysis(
         record,
         competitors_count=comp_count,
         metrics_available=metrics_ok or has_metrics,
+        keyword_provider_configured=kw_configured,
+        keyword_provider_error=keyword_error,
+        discovery_error=discovery_error,
     )
 
 
