@@ -496,6 +496,8 @@ export interface MarketOpportunityMetrics {
   illustrative_intent_pct_max: number | null;
   potential_lost_opportunity_min: number | null;
   potential_lost_opportunity_max: number | null;
+  illustrative_lost_share_pct_min?: number | null;
+  illustrative_lost_share_pct_max?: number | null;
   verified_owner_buying_intent: string;
 }
 

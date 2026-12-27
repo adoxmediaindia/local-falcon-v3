@@ -125,19 +125,32 @@ def normalize_keyword(raw: str) -> str:
     return _WHITESPACE_RE.sub(" ", raw.strip().lower())
 
 
+def _term_matches(term: str, norm_text: str) -> bool:
+    """Match ASCII terms on word boundaries to prevent substring false positives
+    (e.g., 'spa' must not match 'spare parts', 'pet' must not match 'petrochemical',
+    'erp' must not match 'enterprise'). Unicode/Devanagari terms match directly.
+    """
+    if term.isascii():
+        # Allow simple plural/suffix on single words only when len >= 4
+        if " " not in term and len(term) >= 4:
+            return re.search(rf"\b{re.escape(term)}(?:s|es|ing)?\b", norm_text) is not None
+        return re.search(rf"\b{re.escape(term)}\b", norm_text) is not None
+    return term in norm_text
+
+
 def classify_business_type(keyword: str, requested_mode: str = "auto") -> str:
     """Classify a keyword as b2b or b2c when requested_mode == 'auto'.
 
     If the user manually picked 'b2b' or 'b2c', the manual override is returned
-    verbatim. When auto cannot find a strong signal, defaults to 'b2c' only if
-    clearly consumer-oriented; otherwise returns 'auto' honestly (no guessing).
+    verbatim. Uses word-boundary matching for ASCII terms so words like 'spa'
+    do not misfire on 'spare parts' or 'pet' on 'petrochemical'.
     """
     if requested_mode in ("b2b", "b2c"):
         return requested_mode
 
     norm = normalize_keyword(keyword)
-    b2b_score = sum(1 for term in _B2B_TERMS if term in norm)
-    b2c_score = sum(1 for term in _B2C_TERMS if term in norm)
+    b2b_score = sum(1 for term in _B2B_TERMS if _term_matches(term, norm))
+    b2c_score = sum(1 for term in _B2C_TERMS if _term_matches(term, norm))
 
     if b2b_score > b2c_score:
         return "b2b"

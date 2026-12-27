@@ -64,6 +64,9 @@ class MarketMetricsBlock(BaseModel):
     illustrative_intent_pct_max: int | None = None
     potential_lost_opportunity_min: int | None = None
     potential_lost_opportunity_max: int | None = None
+    # Populated ONLY for illustrative scenarios (explains share of website-opening intent at risk)
+    illustrative_lost_share_pct_min: int | None = None
+    illustrative_lost_share_pct_max: int | None = None
     verified_owner_buying_intent: str = "Not verified"
 
 

@@ -103,13 +103,13 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
     codes = {c["code"] for c in countries_resp.json()}
     assert {"IN", "US", "GB", "AE", "SG", "DE"}.issubset(codes)
 
-    # 1. India B2C keywords -> exact baseline: 12,000–20,000 searches; 8,000–15,000 intent
+    # 1. India B2C keywords -> exact baseline: 12,000–20,000 searches; 8,000–15,000 intent; 4,400–11,250 lost
     for b2c_kw, expected_cat in (
         ("dental clinic", "Healthcare & Dental"),
         ("restaurant", "Hospitality & Food"),
         ("gym", "Fitness & Wellness"),
+        ("hospital", "Healthcare & Dental"),
         ("coaching institute", "Education & Training"),
-        ("school", "Education & Training"),
     ):
         in_gen = client.post(
             "/api/v1/market-opportunity/analyse",
@@ -136,11 +136,18 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
         assert g["metrics"]["estimated_monthly_search_volume_max"] == 20000
         assert g["metrics"]["estimated_website_opening_intent_min"] == 8000
         assert g["metrics"]["estimated_website_opening_intent_max"] == 15000
-        assert 0 < g["metrics"]["potential_lost_opportunity_min"] <= 8000
+        assert g["metrics"]["illustrative_intent_pct_min"] == 67
+        assert g["metrics"]["illustrative_intent_pct_max"] == 75
+        assert g["metrics"]["potential_lost_opportunity_min"] == 4400
+        assert g["metrics"]["potential_lost_opportunity_max"] == 11250
+        assert g["metrics"]["illustrative_lost_share_pct_min"] == 55
+        assert g["metrics"]["illustrative_lost_share_pct_max"] == 75
         assert g["metrics"]["verified_owner_buying_intent"] == "Not verified"
-        assert len(g["location_comparison"]) >= 4
+        # Location comparison must be monotonically ordered: Jaipur < Rajasthan < India
+        comp_map = {c["label"]: c["search_volume_max"] for c in g["location_comparison"]}
+        assert comp_map["Jaipur"] < comp_map["Rajasthan"] < comp_map["India"]
 
-    # 2. India B2B keywords -> exact baseline: 6,000–10,000 searches; 4,500–7,500 intent
+    # 2. India B2B keywords -> exact baseline: 6,000–10,000 searches; 4,500–7,500 intent; 2,475–5,625 lost
     for b2b_kw in ("manufacturer", "wholesaler", "distributor", "supplier", "exporter", "importer"):
         res = client.post(
             "/api/v1/market-opportunity/analyse",
@@ -155,9 +162,52 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
         assert b["metrics"]["estimated_monthly_search_volume_max"] == 10000
         assert b["metrics"]["estimated_website_opening_intent_min"] == 4500
         assert b["metrics"]["estimated_website_opening_intent_max"] == 7500
+        assert b["metrics"]["illustrative_intent_pct_min"] == 75
+        assert b["metrics"]["illustrative_intent_pct_max"] == 75
+        assert b["metrics"]["potential_lost_opportunity_min"] == 2475
+        assert b["metrics"]["potential_lost_opportunity_max"] == 5625
 
-    # 3. Dental clinic — USA: foreign B2C population-scaled estimate
-    us_gen = client.post(
+    # 2b. Word-boundary classification regression checks (no substring false positives)
+    for edge_kw in ("spare parts supplier", "petrochemical manufacturer", "enterprise software"):
+        edge = client.post(
+            "/api/v1/market-opportunity/analyse",
+            headers=member_hdrs,
+            json={"keyword": edge_kw, "country_code": "IN", "business_type": "auto"},
+        ).json()
+        assert edge["classified_business_type"] == "b2b", f"Expected B2B for {edge_kw}"
+
+    # 2c. Manual B2B/B2C overrides & invalid keyword validation
+    ov_b2b = client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "dental clinic", "country_code": "IN", "business_type": "b2b"},
+    ).json()
+    assert ov_b2b["classified_business_type"] == "b2b"
+    assert ov_b2b["metrics"]["estimated_monthly_search_volume_min"] == 6000
+    assert ov_b2b["metrics"]["estimated_website_opening_intent_min"] == 4500
+
+    ov_b2c = client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "manufacturer", "country_code": "IN", "business_type": "b2c"},
+    ).json()
+    assert ov_b2c["classified_business_type"] == "b2c"
+    assert ov_b2c["metrics"]["estimated_monthly_search_volume_min"] == 12000
+    assert ov_b2c["metrics"]["estimated_website_opening_intent_min"] == 8000
+
+    assert client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "", "country_code": "IN"},
+    ).status_code == 422
+    assert client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "a", "country_code": "IN"},
+    ).status_code == 422
+
+    # 3. Foreign B2C: Dental clinic — USA & Restaurant — UAE (exact proportional scaling!)
+    us_b2c = client.post(
         "/api/v1/market-opportunity/analyse",
         headers=member_hdrs,
         json={
@@ -168,42 +218,56 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
             "business_type": "auto",
             "language": "en",
         },
-    )
-    assert us_gen.status_code == 200
-    ug = us_gen.json()
-    assert ug["keyword"] == "dental clinic"
-    assert ug["classified_business_type"] == "b2c"
-    assert ug["coverage"]["geographic_scope"] == "city"
-    assert ug["coverage"]["country_scaling_factor"] is not None
-    assert ug["coverage"]["country_scaling_factor"] > 1.0
-    assert ug["is_illustrative"] is True
-    assert ug["provider_citation"] is None
-    assert ug["metrics"]["estimated_monthly_search_volume_min"] > 12000
-    assert ug["metrics"]["estimated_website_opening_intent_min"] > 8000
-    assert ug["metrics"]["estimated_website_opening_intent_max"] <= ug["metrics"]["estimated_monthly_search_volume_max"]
-    assert ug["metrics"]["potential_lost_opportunity_max"] <= ug["metrics"]["estimated_website_opening_intent_max"]
-    comp_labels = [c["label"] for c in ug["location_comparison"]]
-    assert "Austin" in comp_labels and "Texas" in comp_labels and "United States" in comp_labels
+    ).json()
+    f_us_b2c = us_b2c["coverage"]["country_scaling_factor"]
+    assert us_b2c["classified_business_type"] == "b2c"
+    assert f_us_b2c > 1.0
+    assert us_b2c["metrics"]["estimated_monthly_search_volume_min"] == round(12000 * f_us_b2c)
+    assert us_b2c["metrics"]["estimated_monthly_search_volume_max"] == round(20000 * f_us_b2c)
+    assert us_b2c["metrics"]["estimated_website_opening_intent_min"] == round(8000 * f_us_b2c)
+    assert us_b2c["metrics"]["estimated_website_opening_intent_max"] == round(15000 * f_us_b2c)
+    us_comp = {c["label"]: c["search_volume_max"] for c in us_b2c["location_comparison"]}
+    assert us_comp["Austin"] < us_comp["Texas"] < us_comp["United States"]
 
-    # 4. Supplier — UAE: foreign B2B population-scaled estimate (smaller pop, high digital maturity)
+    uae_b2c = client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "restaurant", "country_code": "AE", "city_area": "Dubai", "business_type": "auto"},
+    ).json()
+    f_uae_b2c = uae_b2c["coverage"]["country_scaling_factor"]
+    assert uae_b2c["classified_business_type"] == "b2c"
+    assert f_uae_b2c != 1.0
+    assert uae_b2c["metrics"]["estimated_monthly_search_volume_max"] == round(20000 * f_uae_b2c)
+    assert uae_b2c["metrics"]["estimated_website_opening_intent_max"] == round(15000 * f_uae_b2c)
+
+    # 4. Foreign B2B: Manufacturer — USA & Supplier — UAE (exact proportional scaling!)
+    us_b2b = client.post(
+        "/api/v1/market-opportunity/analyse",
+        headers=member_hdrs,
+        json={"keyword": "manufacturer", "country_code": "US", "state_region": "California", "business_type": "auto"},
+    ).json()
+    f_us_b2b = us_b2b["coverage"]["country_scaling_factor"]
+    assert us_b2b["classified_business_type"] == "b2b"
+    assert f_us_b2b == 2.08
+    assert us_b2b["metrics"]["estimated_monthly_search_volume_min"] == 12480
+    assert us_b2b["metrics"]["estimated_monthly_search_volume_max"] == 20800
+    assert us_b2b["metrics"]["estimated_website_opening_intent_min"] == 9360
+    assert us_b2b["metrics"]["estimated_website_opening_intent_max"] == 15600
+    assert us_b2b["metrics"]["illustrative_intent_pct_min"] == 75
+    assert us_b2b["metrics"]["illustrative_intent_pct_max"] == 75
+    assert us_b2b["metrics"]["potential_lost_opportunity_min"] == 5148
+    assert us_b2b["metrics"]["potential_lost_opportunity_max"] == 11700
+
     uae_b2b = client.post(
         "/api/v1/market-opportunity/analyse",
         headers=member_hdrs,
-        json={
-            "keyword": "supplier",
-            "country_code": "AE",
-            "city_area": "Dubai",
-            "business_type": "auto",
-        },
-    )
-    assert uae_b2b.status_code == 200
-    ub = uae_b2b.json()
-    assert ub["keyword"] == "supplier"
-    assert ub["classified_business_type"] == "b2b"
-    assert ub["coverage"]["country_scaling_factor"] is not None
-    assert 0.18 <= ub["coverage"]["country_scaling_factor"] != 1.0
-    assert ub["metrics"]["estimated_monthly_search_volume_min"] > 0
-    assert ub["metrics"]["estimated_website_opening_intent_max"] <= ub["metrics"]["estimated_monthly_search_volume_max"]
+        json={"keyword": "supplier", "country_code": "AE", "city_area": "Dubai", "business_type": "auto"},
+    ).json()
+    f_uae_b2b = uae_b2b["coverage"]["country_scaling_factor"]
+    assert uae_b2b["classified_business_type"] == "b2b"
+    assert 0.18 <= f_uae_b2b != 1.0
+    assert uae_b2b["metrics"]["estimated_monthly_search_volume_min"] == round(6000 * f_uae_b2b)
+    assert uae_b2b["metrics"]["estimated_website_opening_intent_max"] == round(7500 * f_uae_b2b)
 
     # 5. Consecutive searches of two different keywords return completely distinct clean payloads
     s1 = client.post(

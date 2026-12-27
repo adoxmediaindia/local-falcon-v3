@@ -460,6 +460,32 @@ export function AdminView() {
                     }
                   />
                 </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-lost-pmin">Lost Opportunity % Min (of Intent)</Label>
+                  <Input
+                    id="sc-lost-pmin"
+                    type="number"
+                    min={10}
+                    max={95}
+                    value={scenarios.lost_opportunity_share_pct_min}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, lost_opportunity_share_pct_min: Number(e.target.value) || 10 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-lost-pmax">Lost Opportunity % Max (of Intent)</Label>
+                  <Input
+                    id="sc-lost-pmax"
+                    type="number"
+                    min={10}
+                    max={95}
+                    value={scenarios.lost_opportunity_share_pct_max}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, lost_opportunity_share_pct_max: Number(e.target.value) || 10 })
+                    }
+                  />
+                </div>
               </div>
 
               <Button type="submit" size="sm" disabled={savingScenarios}>

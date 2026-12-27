@@ -17,6 +17,7 @@ Strict Data Integrity Rules:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 import math
 from typing import Any
 from uuid import UUID
@@ -276,16 +277,17 @@ def _coverage_multiplier(scope: GeographicScope, radius_km: int | None) -> float
     return min(0.40, max(0.06, 0.05 + 0.06 * math.log1p(km)))
 
 
-def _round_nice(val: float) -> int:
+def _round_exact(val: float) -> int:
+    """Standard half-up rounding to the nearest whole number (no banker's rounding drift)."""
     if val <= 0:
         return 0
-    if val >= 10000:
-        return int(round(val / 100.0) * 100)
-    if val >= 1000:
-        return int(round(val / 50.0) * 50)
-    if val >= 100:
-        return int(round(val / 10.0) * 10)
-    return max(10, int(round(val)))
+    return int(Decimal(str(val)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _round_pct(numerator: float, denominator: float) -> int:
+    if denominator <= 0:
+        return 0
+    return _round_exact((numerator / denominator) * 100.0)
 
 
 def _compute_country_factor(
@@ -354,8 +356,8 @@ def _estimate_illustrative_pair(
         base_i_min = float(cfg.india_general_intent_min)
         base_i_max = float(cfg.india_general_intent_max)
 
-    pct_min = int(round((base_i_min / max(1.0, base_s_min)) * 100))
-    pct_max = int(round((base_i_max / max(1.0, base_s_max)) * 100))
+    pct_min = _round_pct(base_i_min, base_s_min)
+    pct_max = _round_pct(base_i_max, base_s_max)
     c_factor = _compute_country_factor(profile, india_profile, is_b2b=is_b2b)
 
     # Return exact India baselines whenever evaluating the primary India market result
@@ -372,23 +374,23 @@ def _estimate_illustrative_pair(
 
     # For foreign primary results, scale both search volume & intent by the exact country factor
     if use_exact_baseline and profile.code != "IN":
-        s_min = _round_nice(base_s_min * c_factor)
-        s_max = max(s_min, _round_nice(base_s_max * c_factor))
-        i_min = min(s_min, _round_nice(base_i_min * c_factor))
-        i_max = max(i_min, min(s_max, _round_nice(base_i_max * c_factor)))
-        eff_pct_min = int(round((i_min / max(1, s_min)) * 100))
-        eff_pct_max = int(round((i_max / max(1, s_max)) * 100))
+        s_min = _round_exact(base_s_min * c_factor)
+        s_max = max(s_min, _round_exact(base_s_max * c_factor))
+        i_min = min(s_min, _round_exact(base_i_min * c_factor))
+        i_max = max(i_min, min(s_max, _round_exact(base_i_max * c_factor)))
+        eff_pct_min = _round_pct(i_min, s_min)
+        eff_pct_max = _round_pct(i_max, s_max)
         return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
 
     # Sub-national bars inside location_comparison apply geographic coverage multiplier
     cov_factor = _coverage_multiplier(scope, radius_km)
     combined = c_factor * cov_factor
-    s_min = _round_nice(base_s_min * combined)
-    s_max = max(s_min, _round_nice(base_s_max * combined))
-    i_min = min(s_min, _round_nice(base_i_min * combined))
-    i_max = max(i_min, min(s_max, _round_nice(base_i_max * combined)))
-    eff_pct_min = int(round((i_min / max(1, s_min)) * 100))
-    eff_pct_max = int(round((i_max / max(1, s_max)) * 100))
+    s_min = _round_exact(base_s_min * combined)
+    s_max = max(s_min, _round_exact(base_s_max * combined))
+    i_min = min(s_min, _round_exact(base_i_min * combined))
+    i_max = max(i_min, min(s_max, _round_exact(base_i_max * combined)))
+    eff_pct_min = _round_pct(i_min, s_min)
+    eff_pct_max = _round_pct(i_max, s_max)
     return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
 
 
@@ -502,12 +504,21 @@ def analyse_market_opportunity(
             method_version=cfg.ESTIMATION_METHOD_VERSION,
         )
         lost_min = (
-            int(round(est.website_demand_min * (scenarios.lost_opportunity_share_pct_min / 100.0)))
+            min(
+                est.website_demand_min,
+                _round_exact(est.website_demand_min * (scenarios.lost_opportunity_share_pct_min / 100.0)),
+            )
             if est.website_demand_min is not None
             else None
         )
         lost_max = (
-            int(round(est.website_demand_max * (scenarios.lost_opportunity_share_pct_max / 100.0)))
+            min(
+                est.website_demand_max,
+                max(
+                    lost_min or 0,
+                    _round_exact(est.website_demand_max * (scenarios.lost_opportunity_share_pct_max / 100.0)),
+                ),
+            )
             if est.website_demand_max is not None
             else None
         )
@@ -580,33 +591,50 @@ def analyse_market_opportunity(
     )
     coverage = coverage.model_copy(update={"country_scaling_factor": c_factor})
     lost_min = min(
-        i_min, _round_nice(i_min * (scenarios.lost_opportunity_share_pct_min / 100.0))
+        i_min, _round_exact(i_min * (scenarios.lost_opportunity_share_pct_min / 100.0))
     )
     lost_max = min(
-        i_max, max(lost_min, _round_nice(i_max * (scenarios.lost_opportunity_share_pct_max / 100.0)))
+        i_max, max(lost_min, _round_exact(i_max * (scenarios.lost_opportunity_share_pct_max / 100.0)))
     )
 
-    # Build Demand Comparison by Location (selected scope + country + peer markets)
+    # Build Demand Comparison by Location (logically ordered: local/city/radius < state < country + peer markets)
     comparison: list[LocationComparisonItem] = []
     if scope != "country":
         selected_label = payload.city_area or payload.state_region or profile.name
         if scope == "radius" and payload.radius_km:
             selected_label = f"{selected_label} ({payload.radius_km} km)"
+        loc_smin, loc_smax, loc_imin, loc_imax, _, _, _ = _estimate_illustrative_pair(
+            scenarios,
+            profile,
+            india_profile,
+            is_b2b=is_b2b,
+            category=category,
+            scope=scope,
+            radius_km=payload.radius_km,
+            use_exact_baseline=False,
+        )
         comparison.append(
             LocationComparisonItem(
                 label=selected_label,
                 scope=scope,
                 country_code=profile.code,
-                search_volume_min=s_min,
-                search_volume_max=s_max,
-                website_intent_min=i_min,
-                website_intent_max=i_max,
+                search_volume_min=loc_smin,
+                search_volume_max=loc_smax,
+                website_intent_min=loc_imin,
+                website_intent_max=loc_imax,
                 is_selected=True,
             )
         )
         if scope in ("city", "radius") and payload.state_region:
             st_smin, st_smax, st_imin, st_imax, _, _, _ = _estimate_illustrative_pair(
-                scenarios, profile, india_profile, is_b2b=is_b2b, category=category, scope="state", radius_km=None
+                scenarios,
+                profile,
+                india_profile,
+                is_b2b=is_b2b,
+                category=category,
+                scope="state",
+                radius_km=None,
+                use_exact_baseline=False,
             )
             comparison.append(
                 LocationComparisonItem(
@@ -706,6 +734,8 @@ def analyse_market_opportunity(
             illustrative_intent_pct_max=pct_max,
             potential_lost_opportunity_min=lost_min,
             potential_lost_opportunity_max=lost_max,
+            illustrative_lost_share_pct_min=scenarios.lost_opportunity_share_pct_min,
+            illustrative_lost_share_pct_max=scenarios.lost_opportunity_share_pct_max,
             verified_owner_buying_intent="Not verified",
         ),
         coverage=coverage,

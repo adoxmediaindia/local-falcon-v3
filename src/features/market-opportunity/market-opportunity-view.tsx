@@ -67,6 +67,13 @@ const QUICK_SCENARIOS = [
   { label: "UAE Salon (B2C)", keyword: "salon", country: "AE", state: "Dubai", city: "Dubai", mode: "auto" as BusinessMode },
 ] as const;
 
+function formatPctRange(minPct: number | null | undefined, maxPct: number | null | undefined): string | null {
+  if (minPct === null || minPct === undefined || maxPct === null || maxPct === undefined) {
+    return null;
+  }
+  return minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
+}
+
 function formatRange(minVal: number | null, maxVal: number | null, locale: "en" | "hi"): string {
   if (minVal === null || maxVal === null) return "—";
   const fmt = locale === "hi" ? "hi-IN" : "en-IN";
@@ -124,6 +131,12 @@ export function MarketOpportunityView() {
     };
   }, [withRefresh]);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const selectedCountry = useMemo(
     () => countries.find((c) => c.code === countryCode) ?? null,
     [countries, countryCode]
@@ -141,6 +154,9 @@ export function MarketOpportunityView() {
     }) => {
       const kw = (overrides?.keyword ?? keyword).trim();
       if (kw.length < 2) {
+        abortRef.current?.abort();
+        setResult(null);
+        setIsLoading(false);
         setError(
           isHi
             ? "कृपया कम से कम 2 अक्षरों का व्यावसायिक कीवर्ड दर्ज करें।"
@@ -157,6 +173,9 @@ export function MarketOpportunityView() {
       const rVal = Number(overrides?.radiusKm ?? radiusKm);
 
       if (rEnabled && (!Number.isFinite(rVal) || rVal < 1 || rVal > 100)) {
+        abortRef.current?.abort();
+        setResult(null);
+        setIsLoading(false);
         setError(isHi ? "रेडियस 1 से 100 किमी के बीच होना चाहिए।" : "Radius must be between 1 and 100 km.");
         return;
       }
@@ -193,6 +212,7 @@ export function MarketOpportunityView() {
         }, 60);
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : isHi ? "विश्लेषण विफल रहा।" : "Failed to analyse market.");
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
@@ -630,12 +650,16 @@ export function MarketOpportunityView() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {result.is_illustrative &&
-                  result.metrics.illustrative_intent_pct_min !== null &&
-                  result.metrics.illustrative_intent_pct_max !== null ? (
+                  formatPctRange(
+                    result.metrics.illustrative_intent_pct_min,
+                    result.metrics.illustrative_intent_pct_max
+                  ) ? (
                     <Badge variant="accent">
-                      {result.metrics.illustrative_intent_pct_min}–
-                      {result.metrics.illustrative_intent_pct_max}%{" "}
-                      {isHi ? "उदाहरण मंशा" : "illustrative intent"}
+                      {formatPctRange(
+                        result.metrics.illustrative_intent_pct_min,
+                        result.metrics.illustrative_intent_pct_max
+                      )}{" "}
+                      {isHi ? "उदाहरण मंशा" : "of searches (illustrative)"}
                     </Badge>
                   ) : null}
                   <span>
@@ -659,11 +683,26 @@ export function MarketOpportunityView() {
                     locale
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {isHi
-                    ? "प्रभावी वेबसाइट न होने पर छूटी संभावित मासिक मांग (अनुमानित)"
-                    : "Illustrative monthly intent at risk without an effective website"}
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {result.is_illustrative &&
+                  formatPctRange(
+                    result.metrics.illustrative_lost_share_pct_min,
+                    result.metrics.illustrative_lost_share_pct_max
+                  ) ? (
+                    <Badge variant="warning">
+                      {formatPctRange(
+                        result.metrics.illustrative_lost_share_pct_min,
+                        result.metrics.illustrative_lost_share_pct_max
+                      )}{" "}
+                      {isHi ? "वेबसाइट मंशा का जोखिम" : "of website intent at risk"}
+                    </Badge>
+                  ) : null}
+                  <span>
+                    {isHi
+                      ? "प्रभावी वेबसाइट न होने पर जोखिम में मंशा — वास्तविक खोई बिक्री नहीं"
+                      : "Illustrative intent at risk without an effective website — not verified lost customers or revenue"}
+                  </span>
+                </div>
               </CardContent>
             </Card>
           </section>
@@ -744,8 +783,8 @@ export function MarketOpportunityView() {
                 </CardTitle>
                 <CardDescription>
                   {isHi
-                    ? "चयनित क्षेत्र और प्रमुख वैश्विक बाजारों के लिए उदाहरण मध्य-बिंदु तुलना"
-                    : "Illustrative midpoint comparison across selected market scope and peer countries"}
+                    ? "स्थानीय बाजार से राज्य, देश और वैश्विक समकक्ष बाजारों की उदाहरण तुलना (हीरो कार्ड देश-स्तरीय आधार दर्शाते हैं)"
+                    : "Illustrative midpoint comparison across local tier, state, country, and peer markets (hero cards show country-scaled baseline)"}
                 </CardDescription>
               </CardHeader>
               <CardContent>
