@@ -511,6 +511,7 @@ export interface MarketCoverageSummary {
   internet_penetration_pct: number | null;
   digital_search_tier: string;
   local_market_scale: string;
+  country_scaling_factor?: number | null;
   factors_considered: string[];
 }
 
@@ -547,8 +548,10 @@ export interface MarketScenarioSettings {
   illustrative_scenarios_enabled: boolean;
   india_general_search_min: number;
   india_general_search_max: number;
-  india_general_intent_pct_min: number;
-  india_general_intent_pct_max: number;
+  india_general_intent_min: number;
+  india_general_intent_max: number;
+  india_general_intent_pct_min?: number;
+  india_general_intent_pct_max?: number;
   india_b2b_search_min: number;
   india_b2b_search_max: number;
   india_b2b_intent_min: number;

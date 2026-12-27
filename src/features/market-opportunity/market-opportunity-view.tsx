@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -91,6 +91,8 @@ export function MarketOpportunityView() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MarketOpportunityResponse | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const resultsAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const withRefresh = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T> => {
@@ -159,26 +161,41 @@ export function MarketOpportunityView() {
         return;
       }
 
+      // Cancel any previous in-flight request & clear old results immediately
+      // so previous and current keyword data can never mix.
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       setError(null);
+      setResult(null);
       setIsLoading(true);
       try {
         const res = await withRefresh(() =>
-          apiServices.marketOpportunity.analyseMarket({
-            keyword: kw,
-            country_code: cc,
-            country_name: cc === "OTHER" ? customCountryName.trim() || "International Market" : undefined,
-            state_region: st || null,
-            city_area: ct || null,
-            radius_km: rEnabled ? Math.round(rVal) : null,
-            business_type: bt,
-            language: locale,
-          })
+          apiServices.marketOpportunity.analyseMarket(
+            {
+              keyword: kw,
+              country_code: cc,
+              country_name: cc === "OTHER" ? customCountryName.trim() || "International Market" : undefined,
+              state_region: st || null,
+              city_area: ct || null,
+              radius_km: rEnabled ? Math.round(rVal) : null,
+              business_type: bt,
+              language: locale,
+            },
+            controller.signal
+          )
         );
+        if (controller.signal.aborted) return;
         setResult(res);
+        window.setTimeout(() => {
+          resultsAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 60);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : isHi ? "विश्लेषण विफल रहा।" : "Failed to analyse market.");
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     },
     [businessType, cityArea, countryCode, customCountryName, isHi, keyword, locale, radiusKm, stateRegion, useRadius, withRefresh]
@@ -488,9 +505,55 @@ export function MarketOpportunityView() {
         </Card>
       ) : null}
 
-      {/* Dynamic Results Screen */}
+      {/* Dynamic Results Screen (always rendered on the SAME page) */}
       {result ? (
-        <div className="space-y-5">
+        <div ref={resultsAnchorRef} className="scroll-mt-20 space-y-5">
+          {/* Sticky Result Header: keeps searched keyword & location visible while scrolling */}
+          <div className="sticky top-16 z-20 rounded-xl border border-primary/20 bg-white/95 px-4 py-3 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-white/90">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {isHi ? "खोजा गया कीवर्ड:" : "Keyword:"}
+                  </span>
+                  <h2 className="truncate text-lg font-extrabold text-primary sm:text-xl">
+                    {result.keyword}
+                  </h2>
+                  <Badge variant="default" className="uppercase">
+                    {result.classified_business_type === "auto"
+                      ? "GENERAL"
+                      : result.classified_business_type}
+                  </Badge>
+                  <Badge variant="outline">{result.keyword_category}</Badge>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                    <MapPin className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                    {result.coverage.coverage_label}
+                  </span>
+                  {result.is_illustrative &&
+                  typeof result.coverage.country_scaling_factor === "number" ? (
+                    <Badge variant="secondary" className="text-[10px]">
+                      {result.coverage.country_code === "IN"
+                        ? isHi
+                          ? "आधार स्केल: 1.0x (भारत)"
+                          : "Baseline: 1.0x (India)"
+                        : isHi
+                          ? `देश स्केल: ${result.coverage.country_scaling_factor}x (भारत = 1.0x)`
+                          : `Market Scale: ${result.coverage.country_scaling_factor}x vs India (1.0x)`}
+                    </Badge>
+                  ) : null}
+                </div>
+              </div>
+              <Badge
+                variant={result.data_source_mode === "live_provider" ? "success" : "warning"}
+                className="shrink-0"
+              >
+                {result.data_source_label}
+              </Badge>
+            </div>
+          </div>
+
           {/* Strict Data Provenance Banner */}
           <div
             className={`flex items-start gap-3 rounded-xl border p-4 text-xs ${

@@ -389,28 +389,26 @@ export function AdminView() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="sc-gen-pmin">India General Intent % Min</Label>
+                  <Label htmlFor="sc-gen-imin">India B2C Intent Min</Label>
                   <Input
-                    id="sc-gen-pmin"
+                    id="sc-gen-imin"
                     type="number"
-                    min={5}
-                    max={100}
-                    value={scenarios.india_general_intent_pct_min}
+                    min={50}
+                    value={scenarios.india_general_intent_min}
                     onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_intent_pct_min: Number(e.target.value) || 0 })
+                      setScenarios({ ...scenarios, india_general_intent_min: Number(e.target.value) || 0 })
                     }
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="sc-gen-pmax">India General Intent % Max</Label>
+                  <Label htmlFor="sc-gen-imax">India B2C Intent Max</Label>
                   <Input
-                    id="sc-gen-pmax"
+                    id="sc-gen-imax"
                     type="number"
-                    min={5}
-                    max={100}
-                    value={scenarios.india_general_intent_pct_max}
+                    min={50}
+                    value={scenarios.india_general_intent_max}
                     onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_intent_pct_max: Number(e.target.value) || 0 })
+                      setScenarios({ ...scenarios, india_general_intent_max: Number(e.target.value) || 0 })
                     }
                   />
                 </div>

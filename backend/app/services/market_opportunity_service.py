@@ -179,6 +179,9 @@ def save_market_scenario_settings(
             "india_general_search_max": max(
                 payload.india_general_search_min, payload.india_general_search_max
             ),
+            "india_general_intent_max": max(
+                payload.india_general_intent_min, payload.india_general_intent_max
+            ),
             "india_general_intent_pct_max": max(
                 payload.india_general_intent_pct_min, payload.india_general_intent_pct_max
             ),
@@ -291,17 +294,20 @@ def _compute_country_factor(
     *,
     is_b2b: bool,
 ) -> float:
-    """Multi-factor market index relative to India baseline (1.0).
+    """Multi-factor market scaling factor relative to India baseline (1.0).
 
-    Combines internet population (damped power law so population alone does NOT
-    dominate), search behaviour index, digital business maturity, and B2B/B2C factor.
+    Uses:
+    - Country population and market size (via internet population)
+    - Internet penetration
+    - Digital market maturity (search behaviour index & digital business maturity)
+    - B2B vs B2C segment factor
     """
     if profile.code == "IN":
         return 1.0
 
     in_inet = max(1.0, india_profile.internet_population_millions)
     c_inet = max(0.5, profile.internet_population_millions)
-    # Damped internet population scale (avoids purely population-linear skew)
+    # Damped internet-population ratio so country size works alongside maturity
     inet_scale = (c_inet / in_inet) ** 0.38
     behaviour_scale = profile.search_behaviour_index / max(
         0.1, india_profile.search_behaviour_index
@@ -314,7 +320,7 @@ def _compute_country_factor(
         if is_b2b
         else profile.b2c_factor / max(0.1, india_profile.b2c_factor)
     )
-    return max(0.18, min(3.2, inet_scale * behaviour_scale * maturity_scale * segment_scale))
+    return round(max(0.18, min(3.2, inet_scale * behaviour_scale * maturity_scale * segment_scale)), 2)
 
 
 def _estimate_illustrative_pair(
@@ -327,50 +333,63 @@ def _estimate_illustrative_pair(
     scope: GeographicScope,
     radius_km: int | None,
     use_exact_baseline: bool = False,
-) -> tuple[int, int, int, int, int, int]:
-    """Return (search_min, search_max, intent_min, intent_max, intent_pct_min, intent_pct_max)."""
+) -> tuple[int, int, int, int, int, int, float]:
+    """Return (search_min, search_max, intent_min, intent_max, intent_pct_min, intent_pct_max, country_factor).
+
+    India baseline (country_scaling_factor = 1.0):
+    - B2C / General: 12,000–20,000 searches; 8,000–15,000 website-opening intent
+    - B2B:           6,000–10,000 searches;  4,500–7,500 website-opening intent
+
+    Foreign countries apply the exact same ``country_scaling_factor`` to BOTH
+    search volume and website-opening intent for mathematical consistency.
+    """
     if is_b2b:
         base_s_min = float(cfg.india_b2b_search_min)
         base_s_max = float(cfg.india_b2b_search_max)
-        pct_min = int(round((cfg.india_b2b_intent_min / max(1, cfg.india_b2b_search_min)) * 100))
-        pct_max = int(round((cfg.india_b2b_intent_max / max(1, cfg.india_b2b_search_max)) * 100))
-        exact_i_min = cfg.india_b2b_intent_min
-        exact_i_max = cfg.india_b2b_intent_max
+        base_i_min = float(cfg.india_b2b_intent_min)
+        base_i_max = float(cfg.india_b2b_intent_max)
     else:
         base_s_min = float(cfg.india_general_search_min)
         base_s_max = float(cfg.india_general_search_max)
-        pct_min = int(cfg.india_general_intent_pct_min)
-        pct_max = int(cfg.india_general_intent_pct_max)
-        exact_i_min = int(round(cfg.india_general_search_min * (pct_min / 100.0)))
-        exact_i_max = int(round(cfg.india_general_search_max * (pct_max / 100.0)))
+        base_i_min = float(cfg.india_general_intent_min)
+        base_i_max = float(cfg.india_general_intent_max)
 
-    # Keep the manager's India national demo scenarios exact (12k–20k / 70–75%; 6k–10k / 4.5k–8k)
-    if use_exact_baseline and profile.code == "IN" and scope == "country":
+    pct_min = int(round((base_i_min / max(1.0, base_s_min)) * 100))
+    pct_max = int(round((base_i_max / max(1.0, base_s_max)) * 100))
+    c_factor = _compute_country_factor(profile, india_profile, is_b2b=is_b2b)
+
+    # Return exact India baselines whenever evaluating the primary India market result
+    if use_exact_baseline and profile.code == "IN":
         return (
-            cfg.india_b2b_search_min if is_b2b else cfg.india_general_search_min,
-            cfg.india_b2b_search_max if is_b2b else cfg.india_general_search_max,
-            exact_i_min,
-            exact_i_max,
+            int(base_s_min),
+            int(base_s_max),
+            int(base_i_min),
+            int(base_i_max),
             min(pct_min, pct_max),
             max(pct_min, pct_max),
+            1.0,
         )
 
-    c_factor = _compute_country_factor(profile, india_profile, is_b2b=is_b2b)
-    cov_factor = _coverage_multiplier(scope, radius_km)
-    cat_factor = 1.0 if profile.code == "IN" and scope == "country" else _CATEGORY_WEIGHTS.get(category, 1.0)
-    combined = c_factor * cov_factor * cat_factor
+    # For foreign primary results, scale both search volume & intent by the exact country factor
+    if use_exact_baseline and profile.code != "IN":
+        s_min = _round_nice(base_s_min * c_factor)
+        s_max = max(s_min, _round_nice(base_s_max * c_factor))
+        i_min = min(s_min, _round_nice(base_i_min * c_factor))
+        i_max = max(i_min, min(s_max, _round_nice(base_i_max * c_factor)))
+        eff_pct_min = int(round((i_min / max(1, s_min)) * 100))
+        eff_pct_max = int(round((i_max / max(1, s_max)) * 100))
+        return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
 
+    # Sub-national bars inside location_comparison apply geographic coverage multiplier
+    cov_factor = _coverage_multiplier(scope, radius_km)
+    combined = c_factor * cov_factor
     s_min = _round_nice(base_s_min * combined)
     s_max = max(s_min, _round_nice(base_s_max * combined))
-
-    # Intent ratio shifts slightly with digital business maturity for non-India markets
-    maturity_shift = 0 if profile.code == "IN" else int(round((profile.digital_business_maturity - 0.85) * 12))
-    eff_pct_min = max(40, min(90, min(pct_min, pct_max) + maturity_shift))
-    eff_pct_max = max(eff_pct_min, min(95, max(pct_min, pct_max) + maturity_shift))
-
-    i_min = _round_nice(s_min * (eff_pct_min / 100.0))
-    i_max = max(i_min, min(s_max, _round_nice(s_max * (eff_pct_max / 100.0))))
-    return s_min, s_max, i_min, i_max, eff_pct_min, eff_pct_max
+    i_min = min(s_min, _round_nice(base_i_min * combined))
+    i_max = max(i_min, min(s_max, _round_nice(base_i_max * combined)))
+    eff_pct_min = int(round((i_min / max(1, s_min)) * 100))
+    eff_pct_max = int(round((i_max / max(1, s_max)) * 100))
+    return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
 
 
 def _digital_tier_label(profile: CountryMarketProfile) -> str:
@@ -549,7 +568,7 @@ def analyse_market_opportunity(
             ),
         )
 
-    s_min, s_max, i_min, i_max, pct_min, pct_max = _estimate_illustrative_pair(
+    s_min, s_max, i_min, i_max, pct_min, pct_max, c_factor = _estimate_illustrative_pair(
         scenarios,
         profile,
         india_profile,
@@ -559,6 +578,7 @@ def analyse_market_opportunity(
         radius_km=payload.radius_km,
         use_exact_baseline=True,
     )
+    coverage = coverage.model_copy(update={"country_scaling_factor": c_factor})
     lost_min = min(
         i_min, _round_nice(i_min * (scenarios.lost_opportunity_share_pct_min / 100.0))
     )
@@ -585,7 +605,7 @@ def analyse_market_opportunity(
             )
         )
         if scope in ("city", "radius") and payload.state_region:
-            st_smin, st_smax, st_imin, st_imax, _, _ = _estimate_illustrative_pair(
+            st_smin, st_smax, st_imin, st_imax, _, _, _ = _estimate_illustrative_pair(
                 scenarios, profile, india_profile, is_b2b=is_b2b, category=category, scope="state", radius_km=None
             )
             comparison.append(
@@ -602,7 +622,7 @@ def analyse_market_opportunity(
             )
 
     # Selected country national comparison
-    cn_smin, cn_smax, cn_imin, cn_imax, _, _ = _estimate_illustrative_pair(
+    cn_smin, cn_smax, cn_imin, cn_imax, _, _, _ = _estimate_illustrative_pair(
         scenarios,
         profile,
         india_profile,
@@ -632,7 +652,7 @@ def analyse_market_opportunity(
         peer_profile = profiles.get(peer_code)
         if peer_profile is None:
             continue
-        p_smin, p_smax, p_imin, p_imax, _, _ = _estimate_illustrative_pair(
+        p_smin, p_smax, p_imin, p_imax, _, _, _ = _estimate_illustrative_pair(
             scenarios,
             peer_profile,
             india_profile,

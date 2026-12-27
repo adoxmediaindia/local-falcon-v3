@@ -79,6 +79,8 @@ class MarketCoverageSummary(BaseModel):
     internet_penetration_pct: int | None = None
     digital_search_tier: str
     local_market_scale: str
+    # Illustrative country scaling factor vs India = 1.0 (None in live_provider mode)
+    country_scaling_factor: float | None = None
     factors_considered: list[str] = Field(default_factory=list)
 
 
@@ -128,16 +130,19 @@ class MarketScenarioSettings(BaseModel):
     """Admin-configurable illustrative scenario assumptions (stored in system_settings)."""
 
     illustrative_scenarios_enabled: bool = True
-    # Manager's India general-business demo baseline: 12,000–20,000 searches, 70–75% intent
+    # Manager's India B2C/general baseline: 12,000–20,000 searches, 8,000–15,000 intent
     india_general_search_min: int = Field(default=12000, ge=100, le=10_000_000)
     india_general_search_max: int = Field(default=20000, ge=100, le=10_000_000)
-    india_general_intent_pct_min: int = Field(default=70, ge=5, le=100)
+    india_general_intent_min: int = Field(default=8000, ge=50, le=10_000_000)
+    india_general_intent_max: int = Field(default=15000, ge=50, le=10_000_000)
+    # Deprecated percentage fields kept optional for backwards-compatibility with older stored rows
+    india_general_intent_pct_min: int = Field(default=67, ge=5, le=100)
     india_general_intent_pct_max: int = Field(default=75, ge=5, le=100)
-    # Manager's India B2B demo baseline: 6,000–10,000 searches, 4,500–8,000 intent (75–80%)
+    # Manager's India B2B baseline: 6,000–10,000 searches, 4,500–7,500 intent
     india_b2b_search_min: int = Field(default=6000, ge=100, le=10_000_000)
     india_b2b_search_max: int = Field(default=10000, ge=100, le=10_000_000)
     india_b2b_intent_min: int = Field(default=4500, ge=50, le=10_000_000)
-    india_b2b_intent_max: int = Field(default=8000, ge=50, le=10_000_000)
+    india_b2b_intent_max: int = Field(default=7500, ge=50, le=10_000_000)
     # Illustrative share of website-opening intent lost if business has no effective website
     lost_opportunity_share_pct_min: int = Field(default=55, ge=10, le=95)
     lost_opportunity_share_pct_max: int = Field(default=75, ge=10, le=95)
