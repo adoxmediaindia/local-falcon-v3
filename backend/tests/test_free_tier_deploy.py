@@ -92,11 +92,31 @@ def test_vercel_and_render_configs_present_and_safe() -> None:
 
     render_text = render_path.read_text(encoding="utf-8")
     assert "plan: free" in render_text
-    assert "--workers 1" in render_text
+    assert "start_prod.sh" in render_text
+    assert "UVICORN_WORKERS" in render_text
+    assert "AUTO_MIGRATE" in render_text
     assert "healthCheckPath: /api/v1/health" in render_text
     # Confirm we did NOT provision expiring Render Free PostgreSQL
     assert "databases:" not in render_text
     assert "COOKIE_SECURE" in render_text
+
+    start_script = REPO_ROOT / "backend" / "scripts" / "start_prod.sh"
+    raw_bytes = start_script.read_bytes()
+    assert b"\r\n" not in raw_bytes, "start_prod.sh must use LF line endings for Linux Docker"
+    script_text = raw_bytes.decode("utf-8")
+    assert "alembic upgrade head" in script_text
+    assert "echo \"$DATABASE_URL\"" not in script_text
+    assert "echo \"$DIRECT_DATABASE_URL\"" not in script_text
+
+
+def test_health_schema_endpoint_reports_unconfigured_or_ready() -> None:
+    unconf = Settings(_env_file=None, APP_ENV="test", LOG_LEVEL="WARNING", DATABASE_URL=None)  # type: ignore[call-arg]
+    app = create_app(settings_override=unconf)
+    with TestClient(app) as client:
+        resp = client.get("/api/v1/health/schema")
+    assert resp.status_code == 503
+    assert resp.json()["ready"] is False
+    assert resp.json()["tables"] == {"users": False, "auth_sessions": False}
 
 
 def test_ephemeral_disk_pdf_regeneration_and_ownership(tmp_path: Path) -> None:

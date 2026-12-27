@@ -13,10 +13,14 @@ services:
     region: singapore
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    dockerCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    dockerCommand: /app/scripts/start_prod.sh
     healthCheckPath: /api/v1/health
     autoDeploy: false
     envVars:
+      - key: AUTO_MIGRATE
+        value: "true"
+      - key: UVICORN_WORKERS
+        value: "1"
       - key: APP_NAME
         value: LOCAL FALCON V3 API
       - key: APP_VERSION
@@ -47,13 +51,15 @@ services:
         value: /app/storage/reports
       - key: DEFAULT_DEMAND_MULTIPLIER
         value: "0.70"
-      # Replace with your exact Vercel production URL (comma-separated if adding custom domain)
+      # Exact Vercel production frontend URL
       - key: CORS_ORIGINS
-        value: https://YOUR-VERCEL-APP.vercel.app
+        value: https://local-falcon-v3.vercel.app
       - key: CORS_ALLOW_CREDENTIALS
         value: "true"
       # Set these secret values manually in Render Dashboard (never commit secrets!)
       - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_DATABASE_URL
         sync: false
       - key: REDIS_URL
         sync: false
