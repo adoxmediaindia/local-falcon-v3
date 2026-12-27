@@ -36,6 +36,14 @@ def get_engine(settings: Settings | None = None) -> Engine | None:
         if _engine is not None:
             _engine.dispose()
 
+        connect_args: dict[str, object] = {
+            "connect_timeout": cfg.DB_CONNECT_TIMEOUT_SECONDS,
+        }
+        # Neon pooled URLs (-pooler.) run PgBouncer in transaction mode; disable
+        # automatic server-side prepared statements in Psycopg 3 to prevent clashes.
+        if "-pooler." in url.lower():
+            connect_args["prepare_threshold"] = None
+
         _engine = create_engine(
             url,
             pool_pre_ping=True,
@@ -43,7 +51,7 @@ def get_engine(settings: Settings | None = None) -> Engine | None:
             max_overflow=cfg.DB_MAX_OVERFLOW,
             pool_timeout=cfg.DB_POOL_TIMEOUT_SECONDS,
             echo=cfg.DB_ECHO,
-            connect_args={"connect_timeout": cfg.DB_CONNECT_TIMEOUT_SECONDS},
+            connect_args=connect_args,
         )
         _session_factory = sessionmaker(
             bind=_engine,

@@ -1,6 +1,6 @@
 # Free-Tier Deployment Guide — LOCAL FALCON V3
 
-> **Stack**: **Vercel Hobby** (Frontend) + **Render Free Web Service** (FastAPI) + **Supabase Free PostgreSQL w/ PostGIS** + **Upstash Free Redis**  
+> **Stack**: **Vercel Hobby** (Frontend) + **Render Free Web Service** (FastAPI) + **Neon Free PostgreSQL w/ PostGIS** + **Upstash Free Redis**  
 > **Use Case**: Cost-free staging / urgent manager demo. Read the platform limits below before relying on it for durable customer data.
 
 ---
@@ -9,7 +9,7 @@
 
 | Service | Limit / Behavior | Operational Impact |
 |---|---|---|
-| **Supabase Free Postgres** | **500 MB database limit**, **pauses after ~7 days of inactivity**, **no automatic backups** (manual `pg_dump` required) | Unpause from Supabase Dashboard if paused. Monitor DB size (states + districts use ~20–30 MB). **Upgrade to Supabase Pro for durable production.** |
+| **Neon Free Postgres** | **0.5 GB storage**, **auto-suspends after 5 min idle** (~1–2s cold wake), **no 30-day auto-deletion**, limited compute hours/mo | PostGIS `3.6.4` already enabled! Use **pooled URL (`-pooler.`)** for Render runtime (`DATABASE_URL`) and **direct URL** (no `-pooler.`) for Alembic migrations (`DIRECT_DATABASE_URL`). |
 | **Render Free Web Service** | **512 MB RAM**, **0.1 CPU**, **spins down after 15 min idle** (~30–60s cold start), **ephemeral disk**, **no free background worker** | Runs **1 Uvicorn worker** to avoid OOM. PDFs missing after spin-down are automatically re-rendered from persisted DB rows on `/reports/{id}/download`. |
 | **Upstash Free Redis** | **500,000 commands/month**, **250 MB**, **TLS required (`rediss://`)** | Ideal for caching. **Do NOT leave an idle Celery worker polling Upstash Free** continuously (idle `BRPOP`/heartbeats exhaust 500k commands/mo). |
 | **Async Search Mode** | No free Render background worker | Keep Celery intact for Docker/VPS/paid upgrades. On Render Free, searches execute in **bounded synchronous mode** (`async_mode: false`, keep `max_businesses <= 20`, `max_website_checks <= 5`) returning honest `completed` or `failed` status. We intentionally do **not** fake Celery with fragile FastAPI `BackgroundTasks`. |
@@ -17,18 +17,14 @@
 
 ---
 
-## Step 1 — Create Supabase Free PostgreSQL + PostGIS
+## Step 1 — Neon Free PostgreSQL + PostGIS (Already Created)
 
-1. Sign up at https://supabase.com and create a **Free** project (select **Singapore / ap-south-1 Mumbai** closest to India & Render Singapore).
-2. Open **SQL Editor** and enable PostGIS **once before running migrations**:
-   ```sql
-   CREATE EXTENSION IF NOT EXISTS postgis;
-   SELECT PostGIS_Version();
-   ```
-3. Open **Connect → Transaction pooler (or Session pooler on port 5432 for IPv4 compatibility with Render!)** and copy the URI:
-   - Prefer **Session pooler (port 5432)** because Render Free containers often lack IPv6 routing to direct Supabase hosts.
-   - `config.py` accepts `postgres://`, `postgresql://`, or `postgresql+psycopg://` and normalizes automatically to Psycopg 3.
-4. *(Recommended)* Back up manually before major updates using `pg_dump`.
+1. Project **`local-falcon-v3`** is created on Neon with **PostGIS `3.6.4`** already enabled.
+2. From Neon **Connect**, copy **two** connection strings (keep them private — never commit to Git):
+   - **Pooled connection** (hostname includes `-pooler.`) → set as `DATABASE_URL` in Render.
+   - **Direct connection** (hostname without `-pooler.`) → use locally as `DIRECT_DATABASE_URL` when running Alembic DDL migrations.
+3. Both `config.py` and `alembic/env.py` automatically normalize `postgres://`/`postgresql://` → `postgresql+psycopg://` and set `prepare_threshold=None` on Neon `-pooler.` URLs (preserving `sslmode=require` and `channel_binding=require`).
+4. *(Recommended)* Run periodic manual `pg_dump` backups; Neon Free has short point-in-time history.
 
 ---
 

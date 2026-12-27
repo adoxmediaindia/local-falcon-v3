@@ -1,5 +1,5 @@
 # LOCAL FALCON V3 — Render Free Blueprint (FastAPI Backend Only)
-# Database: Use external Supabase Free PostgreSQL + PostGIS via DATABASE_URL
+# Database: Use external Neon Free PostgreSQL + PostGIS via DATABASE_URL (pooled URL)
 #           (do NOT provision Render Free Postgres — it expires after 30 days).
 # Cache:    Use external Upstash Free Redis (rediss://...) via REDIS_URL.
 # Note:     Render Free has NO background worker, 512 MB RAM, ephemeral disk,

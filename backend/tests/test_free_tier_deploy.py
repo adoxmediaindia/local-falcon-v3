@@ -40,6 +40,32 @@ def test_postgres_scheme_normalized_for_psycopg3() -> None:
     assert s2.sqlalchemy_database_url == (
         "postgresql+psycopg://user:pass@db.example.supabase.co:5432/postgres"
     )
+    neon_pooled = (
+        "postgresql://neondb_owner:pass@ep-cool-12345-pooler.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    s3 = Settings(_env_file=None, DATABASE_URL=neon_pooled)  # type: ignore[call-arg]
+    assert s3.sqlalchemy_database_url == neon_pooled.replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+
+
+def test_neon_pooler_disables_psycopg_prepared_statements() -> None:
+    from unittest.mock import patch
+    from app.db.session import dispose_engine, get_engine
+
+    neon_url = (
+        "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    s = Settings(_env_file=None, DATABASE_URL=neon_url)  # type: ignore[call-arg]
+    with patch("app.db.session.create_engine") as mock_ce:
+        dispose_engine()
+        get_engine(s)
+        _, kwargs = mock_ce.call_args
+        assert kwargs["connect_args"]["prepare_threshold"] is None
+        assert kwargs["pool_pre_ping"] is True
+        dispose_engine()
 
 
 def test_upstash_rediss_ssl_and_reduced_chatter_options() -> None:

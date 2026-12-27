@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -30,6 +31,14 @@ _POSTGIS_SYSTEM_TABLES = frozenset(
 
 
 def _get_database_url() -> str:
+    # Prefer direct (non-pooler) URL for DDL migrations when provided (e.g., Neon).
+    direct = (os.getenv("DIRECT_DATABASE_URL") or "").strip()
+    if direct:
+        if direct.startswith("postgres://"):
+            return direct.replace("postgres://", "postgresql+psycopg://", 1)
+        if direct.startswith("postgresql://"):
+            return direct.replace("postgresql://", "postgresql+psycopg://", 1)
+        return direct
     settings = get_settings()
     url = settings.sqlalchemy_database_url
     if not url:
@@ -76,11 +85,19 @@ def run_migrations_online() -> None:
     section = config.get_section(config.config_ini_section, {})
     section["sqlalchemy.url"] = url
 
+    connect_args: dict[str, object] = {}
+    if "-pooler." in url.lower():
+        # Neon PgBouncer transaction pooler rejects startup 'options' params and
+        # requires disabling Psycopg 3 automatic prepared statements.
+        connect_args["prepare_threshold"] = None
+    else:
+        connect_args["options"] = "-csearch_path=public"
+
     connectable = engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
-        connect_args={"options": "-csearch_path=public"},
+        connect_args=connect_args,
     )
 
     with connectable.connect() as connection:
