@@ -28,6 +28,35 @@ const optionalUrlSchema = z
       .optional()
   );
 
+const optionalApiBaseUrlSchema = z
+  .string()
+  .trim()
+  .transform((val) => (val === "" ? undefined : val))
+  .pipe(
+    z
+      .string()
+      .refine(
+        (val) => {
+          // Allow safe same-origin relative paths like "/api" (for Vercel rewrites),
+          // but reject protocol-relative "//..." URLs to prevent open/off-origin redirects.
+          if (val.startsWith("/")) {
+            return !val.startsWith("//") && !/\s/.test(val);
+          }
+          try {
+            const parsed = new URL(val);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        {
+          message:
+            "NEXT_PUBLIC_API_BASE_URL must be an http(s):// URL or a relative path like /api.",
+        }
+      )
+      .optional()
+  );
+
 const envSchema = z.object({
   NEXT_PUBLIC_APP_NAME: z.string().trim().min(1).default("LOCAL FALCON V3"),
   NEXT_PUBLIC_APP_TAGLINE: z
@@ -40,7 +69,7 @@ const envSchema = z.object({
   NEXT_PUBLIC_MAP_ATTRIBUTION: z.string().trim().optional(),
   NEXT_PUBLIC_GEOCODING_PROVIDER: z.enum(["nominatim", "api"]).default("nominatim"),
   NEXT_PUBLIC_GEOCODING_BASE_URL: optionalUrlSchema,
-  NEXT_PUBLIC_API_BASE_URL: optionalUrlSchema,
+  NEXT_PUBLIC_API_BASE_URL: optionalApiBaseUrlSchema,
 });
 
 export interface PublicEnvConfig {
