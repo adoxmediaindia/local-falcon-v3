@@ -166,3 +166,26 @@ def suggest_related_keywords(keyword: str, language: str = "en") -> list[str]:
         f"{base} services",
         f"{base} contact",
     ]
+
+
+_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Manufacturing & Industrial", ("manufacturer", "manufacturing", "factory", "industrial", "machinery", "equipment", "fabricator", "oem", "निर्माता", "उद्योग", "मशीनरी")),
+    ("Wholesale & Distribution", ("wholesaler", "wholesale", "distributor", "distributors", "supplier", "suppliers", "bulk", "thok", "थोक", "आपूर्तिकर्ता")),
+    ("Export & Import Trade", ("exporter", "export", "importer", "import", "freight", "logistics", "warehouse")),
+    ("Healthcare & Dental", ("dental", "dentist", "clinic", "hospital", "doctor", "pharmacy", "medical", "optician", "डेंटल", "क्लिनिक", "डॉक्टर", "फार्मेसी")),
+    ("Hospitality & Food", ("restaurant", "cafe", "bakery", "hotel", "resort", "catering", "coffee", "sweet", "रेस्टोरेंट", "कैफे")),
+    ("Fitness & Wellness", ("gym", "fitness", "yoga", "wellness", "जिम")),
+    ("Beauty & Personal Care", ("salon", "spa", "parlour", "parlor", "beauty", "सैलून")),
+    ("Education & Training", ("school", "college", "coaching", "tuition", "preschool", "academy", "स्कूल", "कोचिंग")),
+    ("Retail & Local Commerce", ("boutique", "jewel", "grocery", "supermarket", "clothing", "furniture", "hardware", "electronics", "mobile", "showroom")),
+    ("Technology & B2B Services", ("software", "saas", "erp", "agency", "marketing", "consulting", "consultant", "accounting", "lawyer", "advocate", "architect", "interior")),
+)
+
+
+def classify_keyword_category(keyword: str) -> str:
+    """Map a normalized keyword to a business category label."""
+    norm = normalize_keyword(keyword)
+    for label, terms in _CATEGORY_RULES:
+        if any(term in norm for term in terms):
+            return label
+    return "General Local Business"

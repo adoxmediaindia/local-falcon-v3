@@ -10,6 +10,7 @@ export interface TranslationDictionary {
   };
   nav: {
     overview: string;
+    marketOpportunity: string;
     newSearch: string;
     searchHistory: string;
     marketDemand: string;

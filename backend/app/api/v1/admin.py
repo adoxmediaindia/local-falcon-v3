@@ -28,6 +28,12 @@ from app.services.demand_service import (
     get_demand_multiplier,
     set_demand_multiplier,
 )
+from app.schemas.market_opportunity import MarketScenarioSettings
+from app.services.market_opportunity_service import (
+    MARKET_SCENARIOS_SETTING_KEY,
+    get_market_scenario_settings,
+    save_market_scenario_settings,
+)
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -293,6 +299,51 @@ def admin_update_branding(
     )
     db.commit()
     return {"branding": get_agency_branding(db)}
+
+
+@router.get("/settings/market-scenarios", summary="Read global market illustrative scenario settings (admin only)")
+def admin_get_market_scenarios(
+    _admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> MarketScenarioSettings:
+    return get_market_scenario_settings(db)
+
+
+@router.put("/settings/market-scenarios", summary="Update global market illustrative scenario settings (admin only)")
+def admin_update_market_scenarios(
+    payload: MarketScenarioSettings,
+    request: Request,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MarketScenarioSettings:
+    verify_csrf_for_cookie_request(request, settings)
+    updated = save_market_scenario_settings(
+        db,
+        payload=payload,
+        actor_user_id=admin.id,
+    )
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.market_scenarios_updated",
+        target_type="system_setting",
+        target_id=MARKET_SCENARIOS_SETTING_KEY,
+        details={
+            "illustrative_scenarios_enabled": updated.illustrative_scenarios_enabled,
+            "india_general_search": [
+                updated.india_general_search_min,
+                updated.india_general_search_max,
+            ],
+            "india_b2b_search": [
+                updated.india_b2b_search_min,
+                updated.india_b2b_search_max,
+            ],
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    return updated
 
 
 @router.get("/audit-logs", summary="View recent security and admin audit events (admin only)")

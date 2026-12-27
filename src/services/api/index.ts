@@ -16,6 +16,10 @@ import type {
   LocalFalconApiRegistry,
   LoginRequest,
   LogoutResponse,
+  MarketCountryProfile,
+  MarketOpportunityPayload,
+  MarketOpportunityResponse,
+  MarketScenarioSettings,
   PaginatedResponse,
   ProviderHealthItem,
   RegisterRequest,
@@ -133,6 +137,16 @@ export const apiServices: LocalFalconApiRegistry = {
       );
     },
   },
+  marketOpportunity: {
+    listCountries: (signal) =>
+      apiRequest<MarketCountryProfile[]>("/v1/market-opportunity/countries", { signal }),
+    analyseMarket: (payload: MarketOpportunityPayload, signal) =>
+      apiRequest<MarketOpportunityResponse>("/v1/market-opportunity/analyse", {
+        method: "POST",
+        body: payload,
+        signal,
+      }),
+  },
   crm: {
     listStatuses: (signal) =>
       apiRequest<{ statuses: LeadStatusOption[] }>("/v1/leads/statuses", { signal }),
@@ -220,6 +234,16 @@ export const apiServices: LocalFalconApiRegistry = {
       }),
     updateBranding: (payload, signal) =>
       apiRequest<{ branding: AgencyBranding }>("/v1/admin/settings/branding", {
+        method: "PUT",
+        body: payload,
+        signal,
+      }),
+    getMarketScenarios: (signal) =>
+      apiRequest<MarketScenarioSettings>("/v1/admin/settings/market-scenarios", {
+        signal,
+      }),
+    updateMarketScenarios: (payload, signal) =>
+      apiRequest<MarketScenarioSettings>("/v1/admin/settings/market-scenarios", {
         method: "PUT",
         body: payload,
         signal,

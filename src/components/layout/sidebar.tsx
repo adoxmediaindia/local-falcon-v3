@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileBarChart2,
+  Globe2,
   History,
   LayoutDashboard,
   Search,
@@ -27,6 +28,7 @@ import { cn } from "@/lib/utils";
 
 const ICON_MAP: Record<NavIconKey, LucideIcon> = {
   LayoutDashboard,
+  Globe2,
   Search,
   History,
   TrendingUp,

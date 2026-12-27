@@ -11,6 +11,7 @@ export const dictionaries: Record<Locale, TranslationDictionary> = {
     },
     nav: {
       overview: "Overview",
+      marketOpportunity: "Market Opportunity",
       newSearch: "New Search",
       searchHistory: "Search History",
       marketDemand: "Market Demand",
@@ -312,6 +313,7 @@ export const dictionaries: Record<Locale, TranslationDictionary> = {
     },
     nav: {
       overview: "ओवरव्यू",
+      marketOpportunity: "बाजार अवसर",
       newSearch: "नई खोज",
       searchHistory: "खोज इतिहास",
       marketDemand: "बाजार मांग",

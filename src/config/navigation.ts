@@ -2,6 +2,7 @@ import type { TranslationDictionary } from "@/types/i18n";
 
 export type NavIconKey =
   | "LayoutDashboard"
+  | "Globe2"
   | "Search"
   | "History"
   | "TrendingUp"
@@ -24,6 +25,12 @@ export const NAVIGATION_ITEMS: readonly NavItemConfig[] = [
     href: "/",
     labelKey: "overview",
     icon: "LayoutDashboard",
+  },
+  {
+    id: "market-opportunity",
+    href: "/market-opportunity",
+    labelKey: "marketOpportunity",
+    icon: "Globe2",
   },
   {
     id: "new-search",

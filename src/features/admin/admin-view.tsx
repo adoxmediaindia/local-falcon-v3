@@ -18,6 +18,7 @@ import {
   type AdminUserItem,
   type AgencyBranding,
   type AuditLogItem,
+  type MarketScenarioSettings,
   type ProviderHealthItem,
   type UserRole,
 } from "@/services/api";
@@ -32,6 +33,8 @@ export function AdminView() {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [multiplierInput, setMultiplierInput] = useState("0.70");
   const [branding, setBranding] = useState<AgencyBranding | null>(null);
+  const [scenarios, setScenarios] = useState<MarketScenarioSettings | null>(null);
+  const [savingScenarios, setSavingScenarios] = useState(false);
 
   const [reloadToken, setReloadToken] = useState(0);
   const [loadedKey, setLoadedKey] = useState("");
@@ -89,12 +92,13 @@ export function AdminView() {
     let active = true;
     const load = async () => {
       try {
-        const [ov, uRes, pRes, sRes, aRes] = await Promise.all([
+        const [ov, uRes, pRes, sRes, aRes, mRes] = await Promise.all([
           withRefresh(() => apiServices.admin.getOverview()),
           withRefresh(() => apiServices.admin.listUsers()),
           withRefresh(() => apiServices.admin.listProviders()),
           withRefresh(() => apiServices.admin.getDemandSettings()),
           withRefresh(() => apiServices.admin.listAuditLogs(50)),
+          withRefresh(() => apiServices.admin.getMarketScenarios()),
         ]);
         if (!active) return;
         setOverview(ov);
@@ -103,6 +107,7 @@ export function AdminView() {
         setMultiplierInput(String(sRes.multiplier));
         setBranding(sRes.branding);
         setAuditLogs(aRes.items);
+        setScenarios(mRes);
         setError(null);
       } catch (err) {
         if (!active) return;
@@ -165,6 +170,25 @@ export function AdminView() {
       setNotice(err instanceof Error ? err.message : "Failed to update branding.");
     } finally {
       setSavingBranding(false);
+    }
+  };
+
+  const handleSaveScenarios = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scenarios) return;
+    setSavingScenarios(true);
+    setNotice(null);
+    try {
+      const updated = await withRefresh(() =>
+        apiServices.admin.updateMarketScenarios(scenarios)
+      );
+      setScenarios(updated);
+      setNotice("Global market illustrative scenario settings saved and audit-logged.");
+      setReloadToken((n) => n + 1);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed to update scenario settings.");
+    } finally {
+      setSavingScenarios(false);
     }
   };
 
@@ -312,6 +336,144 @@ export function AdminView() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Global Market Illustrative Scenario Settings */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Global Market Illustrative Scenario Settings (Admin Only)</CardTitle>
+          <CardDescription>
+            Configure sales-demo illustrative baseline ranges shown only when live keyword provider data is unavailable. Never labelled as actual Google data.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {scenarios ? (
+            <form onSubmit={handleSaveScenarios} className="space-y-4">
+              <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={scenarios.illustrative_scenarios_enabled}
+                  onChange={(e) =>
+                    setScenarios({
+                      ...scenarios,
+                      illustrative_scenarios_enabled: e.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 rounded border-border accent-primary"
+                />
+                <span>Enable illustrative scenario estimates when live provider data is unavailable</span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <div className="space-y-1">
+                  <Label htmlFor="sc-gen-min">India General Search Min</Label>
+                  <Input
+                    id="sc-gen-min"
+                    type="number"
+                    min={100}
+                    value={scenarios.india_general_search_min}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_general_search_min: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-gen-max">India General Search Max</Label>
+                  <Input
+                    id="sc-gen-max"
+                    type="number"
+                    min={100}
+                    value={scenarios.india_general_search_max}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_general_search_max: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-gen-pmin">India General Intent % Min</Label>
+                  <Input
+                    id="sc-gen-pmin"
+                    type="number"
+                    min={5}
+                    max={100}
+                    value={scenarios.india_general_intent_pct_min}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_general_intent_pct_min: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-gen-pmax">India General Intent % Max</Label>
+                  <Input
+                    id="sc-gen-pmax"
+                    type="number"
+                    min={5}
+                    max={100}
+                    value={scenarios.india_general_intent_pct_max}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_general_intent_pct_max: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-b2b-min">India B2B Search Min</Label>
+                  <Input
+                    id="sc-b2b-min"
+                    type="number"
+                    min={100}
+                    value={scenarios.india_b2b_search_min}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_b2b_search_min: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-b2b-max">India B2B Search Max</Label>
+                  <Input
+                    id="sc-b2b-max"
+                    type="number"
+                    min={100}
+                    value={scenarios.india_b2b_search_max}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_b2b_search_max: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-b2b-imin">India B2B Intent Min</Label>
+                  <Input
+                    id="sc-b2b-imin"
+                    type="number"
+                    min={50}
+                    value={scenarios.india_b2b_intent_min}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_b2b_intent_min: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="sc-b2b-imax">India B2B Intent Max</Label>
+                  <Input
+                    id="sc-b2b-imax"
+                    type="number"
+                    min={50}
+                    value={scenarios.india_b2b_intent_max}
+                    onChange={(e) =>
+                      setScenarios({ ...scenarios, india_b2b_intent_max: Number(e.target.value) || 0 })
+                    }
+                  />
+                </div>
+              </div>
+
+              <Button type="submit" size="sm" disabled={savingScenarios}>
+                {savingScenarios ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                <span>Save Scenario Settings</span>
+              </Button>
+            </form>
+          ) : (
+            <Skeleton className="h-28 w-full" />
+          )}
+        </CardContent>
+      </Card>
 
       {/* Providers registry */}
       <Card>

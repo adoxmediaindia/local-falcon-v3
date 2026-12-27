@@ -468,6 +468,103 @@ export interface AuditLogItem {
   created_at: string;
 }
 
+export interface MarketCountryProfile {
+  code: string;
+  name: string;
+  region: string;
+  currency_code: string;
+  sample_regions: string[];
+}
+
+export interface MarketOpportunityPayload {
+  keyword: string;
+  country_code: string;
+  country_name?: string | null;
+  state_region?: string | null;
+  city_area?: string | null;
+  radius_km?: number | null;
+  business_type: BusinessMode;
+  language: "en" | "hi";
+}
+
+export interface MarketOpportunityMetrics {
+  estimated_monthly_search_volume_min: number | null;
+  estimated_monthly_search_volume_max: number | null;
+  estimated_website_opening_intent_min: number | null;
+  estimated_website_opening_intent_max: number | null;
+  illustrative_intent_pct_min: number | null;
+  illustrative_intent_pct_max: number | null;
+  potential_lost_opportunity_min: number | null;
+  potential_lost_opportunity_max: number | null;
+  verified_owner_buying_intent: string;
+}
+
+export interface MarketCoverageSummary {
+  country_code: string;
+  country_name: string;
+  region: string;
+  state_region: string | null;
+  city_area: string | null;
+  geographic_scope: "country" | "state" | "city" | "radius";
+  radius_km: number | null;
+  coverage_label: string;
+  internet_penetration_pct: number | null;
+  digital_search_tier: string;
+  local_market_scale: string;
+  factors_considered: string[];
+}
+
+export interface LocationComparisonItem {
+  label: string;
+  scope: string;
+  country_code: string;
+  search_volume_min: number;
+  search_volume_max: number;
+  website_intent_min: number;
+  website_intent_max: number;
+  is_selected: boolean;
+}
+
+export interface MarketOpportunityResponse {
+  keyword: string;
+  normalized_keyword: string;
+  business_type_requested: BusinessMode;
+  classified_business_type: string;
+  keyword_category: string;
+  related_keywords: string[];
+  data_source_mode: "live_provider" | "illustrative_scenario" | "unavailable";
+  is_illustrative: boolean;
+  data_source_label: string;
+  provider_configured: boolean;
+  provider_citation: string | null;
+  metrics: MarketOpportunityMetrics;
+  coverage: MarketCoverageSummary;
+  location_comparison: LocationComparisonItem[];
+  disclaimer: string;
+}
+
+export interface MarketScenarioSettings {
+  illustrative_scenarios_enabled: boolean;
+  india_general_search_min: number;
+  india_general_search_max: number;
+  india_general_intent_pct_min: number;
+  india_general_intent_pct_max: number;
+  india_b2b_search_min: number;
+  india_b2b_search_max: number;
+  india_b2b_intent_min: number;
+  india_b2b_intent_max: number;
+  lost_opportunity_share_pct_min: number;
+  lost_opportunity_share_pct_max: number;
+}
+
+export interface MarketOpportunityService {
+  listCountries(signal?: AbortSignal): Promise<MarketCountryProfile[]>;
+  analyseMarket(
+    payload: MarketOpportunityPayload,
+    signal?: AbortSignal
+  ): Promise<MarketOpportunityResponse>;
+}
+
 export interface AdminService {
   getOverview(signal?: AbortSignal): Promise<AdminOverview>;
   listUsers(signal?: AbortSignal): Promise<{ items: AdminUserItem[] }>;
@@ -499,6 +596,11 @@ export interface AdminService {
     payload: AgencyBranding,
     signal?: AbortSignal
   ): Promise<{ branding: AgencyBranding }>;
+  getMarketScenarios(signal?: AbortSignal): Promise<MarketScenarioSettings>;
+  updateMarketScenarios(
+    payload: MarketScenarioSettings,
+    signal?: AbortSignal
+  ): Promise<MarketScenarioSettings>;
   listAuditLogs(
     limit?: number,
     signal?: AbortSignal
@@ -510,6 +612,7 @@ export interface LocalFalconApiRegistry {
   dashboard: DashboardService;
   search: SearchService;
   intelligence: IntelligenceService;
+  marketOpportunity: MarketOpportunityService;
   crm: CrmService;
   reports: ReportsService;
   admin: AdminService;
