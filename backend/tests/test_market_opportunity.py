@@ -295,7 +295,10 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
     ).json()
     f_us_b2c = us_b2c["coverage"]["country_scaling_factor"]
     assert us_b2c["classified_business_type"] == "b2c"
-    assert f_us_b2c > 1.0
+    assert 0.08 <= f_us_b2c < 1.0
+    assert us_b2c["metrics"]["estimated_monthly_search_volume_min"] < in_dc["estimated_monthly_search_volume_min"]
+    assert us_b2c["metrics"]["estimated_monthly_search_volume_max"] < in_dc["estimated_monthly_search_volume_max"]
+    assert us_b2c["metrics"]["estimated_website_opening_intent_max"] < in_dc["estimated_website_opening_intent_max"]
     assert us_b2c["metrics"]["estimated_monthly_search_volume_min"] == round(
         in_dc["estimated_monthly_search_volume_min"] * f_us_b2c
     )
@@ -349,7 +352,10 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
     ).json()
     f_us_b2b = us_b2b["coverage"]["country_scaling_factor"]
     assert us_b2b["classified_business_type"] == "b2b"
-    assert f_us_b2b == 2.08
+    assert 0.08 <= f_us_b2b < 1.0
+    assert us_b2b["metrics"]["estimated_monthly_search_volume_min"] < in_mfg["estimated_monthly_search_volume_min"]
+    assert us_b2b["metrics"]["estimated_monthly_search_volume_max"] < in_mfg["estimated_monthly_search_volume_max"]
+    assert us_b2b["metrics"]["estimated_website_opening_intent_max"] < in_mfg["estimated_website_opening_intent_max"]
     assert us_b2b["metrics"]["estimated_monthly_search_volume_min"] == round(
         in_mfg["estimated_monthly_search_volume_min"] * f_us_b2b
     )
@@ -376,7 +382,7 @@ def test_india_us_and_global_market_scenarios_and_integrity(mo_env) -> None:
     ).json()
     f_uae_b2b = uae_b2b["coverage"]["country_scaling_factor"]
     assert uae_b2b["classified_business_type"] == "b2b"
-    assert 0.18 <= f_uae_b2b != 1.0
+    assert 0.08 <= f_uae_b2b < 1.0
     assert uae_b2b["metrics"]["estimated_monthly_search_volume_min"] == round(
         in_sup["estimated_monthly_search_volume_min"] * f_uae_b2b
     )
@@ -633,11 +639,23 @@ def test_keyword_variation_bounds_and_scaling_without_db() -> None:
     assert len({(r.metrics.estimated_monthly_search_volume_min, r.metrics.estimated_monthly_search_volume_max) for r in b2b_results.values()}) == len(b2b_kws)
     assert len({(r.metrics.estimated_website_opening_intent_min, r.metrics.estimated_website_opening_intent_max) for r in b2b_results.values()}) == len(b2b_kws)
 
-    # 3. USA & UAE scaling preserves keyword differentiation & exact scaling math
+    # 3. Population-first scaling across India, USA, UK, Germany, France, Italy, Spain, Netherlands & UAE
     for cc, kw1, kw2, base_dict in (
         ("US", "dental clinic", "restaurant", b2c_results),
+        ("GB", "dental clinic", "restaurant", b2c_results),
+        ("DE", "dental clinic", "restaurant", b2c_results),
+        ("FR", "dental clinic", "restaurant", b2c_results),
+        ("IT", "dental clinic", "restaurant", b2c_results),
+        ("ES", "dental clinic", "restaurant", b2c_results),
+        ("NL", "dental clinic", "restaurant", b2c_results),
         ("AE", "dental clinic", "salon", b2c_results),
         ("US", "manufacturer", "supplier", b2b_results),
+        ("GB", "manufacturer", "supplier", b2b_results),
+        ("DE", "manufacturer", "supplier", b2b_results),
+        ("FR", "manufacturer", "supplier", b2b_results),
+        ("IT", "manufacturer", "supplier", b2b_results),
+        ("ES", "manufacturer", "supplier", b2b_results),
+        ("NL", "manufacturer", "supplier", b2b_results),
         ("AE", "manufacturer", "importer", b2b_results),
     ):
         r1 = analyse_market_opportunity(
@@ -651,14 +669,55 @@ def test_keyword_variation_bounds_and_scaling_without_db() -> None:
             registry=reg,  # type: ignore[arg-type]
         )
         f = r1.coverage.country_scaling_factor
-        assert f is not None and f != 1.0
+        assert f is not None and 0.08 <= f < 1.0, f"Expected smaller-pop country {cc} < 1.0x, got {f}"
         base_m = base_dict[kw1].metrics
         assert r1.metrics.estimated_monthly_search_volume_min == rhu(base_m.estimated_monthly_search_volume_min * f)
         assert r1.metrics.estimated_monthly_search_volume_max == rhu(base_m.estimated_monthly_search_volume_max * f)
         assert r1.metrics.estimated_website_opening_intent_min == rhu(base_m.estimated_website_opening_intent_min * f)
         assert r1.metrics.estimated_website_opening_intent_max == rhu(base_m.estimated_website_opening_intent_max * f)
+        assert r1.metrics.estimated_monthly_search_volume_max < base_m.estimated_monthly_search_volume_max
+        assert r1.metrics.estimated_website_opening_intent_max < base_m.estimated_website_opening_intent_max
+        assert r1.metrics.estimated_website_opening_intent_min <= r1.metrics.estimated_monthly_search_volume_min
+        assert r1.metrics.estimated_website_opening_intent_max <= r1.metrics.estimated_monthly_search_volume_max
         assert r1.metrics != r2.metrics
-        assert r1.metrics != base_m
+
+    # Verify population-first ordering across IN > US > DE > GB > FR > IT > ES > NL > AE
+    ordered_codes = ("IN", "US", "DE", "GB", "FR", "IT", "ES", "NL", "AE")
+    for test_kw in ("dental clinic", "manufacturer"):
+        vals = [
+            analyse_market_opportunity(
+                db,  # type: ignore[arg-type]
+                payload=MarketOpportunityRequest(keyword=test_kw, country_code=cc, business_type="auto"),
+                registry=reg,  # type: ignore[arg-type]
+            ).metrics.estimated_monthly_search_volume_max
+            for cc in ordered_codes
+        ]
+        assert vals == sorted(vals, reverse=True) and vals[0] > vals[1] > vals[2] > vals[-1], (
+            f"Unexpected ordering for {test_kw}: {list(zip(ordered_codes, vals))}"
+        )
+
+    # Verify larger-than-India override is NOT artificially capped below 1.0x
+    from app.schemas.market_opportunity import CountryOverrideConfig
+    larger_cfg = MarketScenarioSettings(
+        country_overrides=[
+            CountryOverrideConfig(
+                code="CN", name="China", region="East Asia",
+                population_millions=1600.0, internet_penetration_pct=76.0,
+                search_behaviour_index=1.05, digital_business_maturity=1.00,
+                b2b_factor=1.05, b2c_factor=1.02, currency_code="CNY",
+            )
+        ]
+    )
+    class _LargerDb:
+        def scalar(self, _stmt):
+            return SystemSetting(key=MARKET_SCENARIOS_SETTING_KEY, value_json=larger_cfg.model_dump())
+
+    cn_res = analyse_market_opportunity(
+        _LargerDb(),  # type: ignore[arg-type]
+        payload=MarketOpportunityRequest(keyword="dental clinic", country_code="CN"),
+        registry=reg,  # type: ignore[arg-type]
+    )
+    assert cn_res.coverage.country_scaling_factor is not None and cn_res.coverage.country_scaling_factor > 1.0
 
     # 4. Manual override stays within overridden segment bounds
     ov = analyse_market_opportunity(

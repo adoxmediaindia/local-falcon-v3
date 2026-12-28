@@ -54,6 +54,10 @@ const FALLBACK_COUNTRIES: MarketCountryProfile[] = [
   { code: "CA", name: "Canada", region: "North America", currency_code: "CAD", sample_regions: ["Ontario", "British Columbia"] },
   { code: "AU", name: "Australia", region: "Oceania", currency_code: "AUD", sample_regions: ["New South Wales", "Victoria"] },
   { code: "DE", name: "Germany", region: "Europe", currency_code: "EUR", sample_regions: ["Bavaria", "Berlin"] },
+  { code: "FR", name: "France", region: "Europe", currency_code: "EUR", sample_regions: ["Ile-de-France", "Provence"] },
+  { code: "IT", name: "Italy", region: "Europe", currency_code: "EUR", sample_regions: ["Lombardy", "Lazio"] },
+  { code: "ES", name: "Spain", region: "Europe", currency_code: "EUR", sample_regions: ["Madrid", "Catalonia"] },
+  { code: "NL", name: "Netherlands", region: "Europe", currency_code: "EUR", sample_regions: ["North Holland", "South Holland"] },
 ];
 
 const QUICK_SCENARIOS = [

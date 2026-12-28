@@ -70,8 +70,9 @@ class CountryMarketProfile:
         return self.population_millions * (self.internet_penetration_pct / 100.0)
 
 
-# Reference market profiles for global scenario modelling (population is ONE input,
-# combined with internet penetration, search behaviour, and digital maturity).
+# Reference market profiles for global scenario modelling.
+# Country population is the PRIMARY scaling input relative to India (1,428M),
+# with internet population and digital market maturity acting as damped secondary factors.
 DEFAULT_COUNTRY_PROFILES: dict[str, CountryMarketProfile] = {
     "IN": CountryMarketProfile(
         "IN", "India", "South Asia", 1428.0, 52.0, 1.00, 0.85, 1.00, 1.00, "INR",
@@ -108,6 +109,18 @@ DEFAULT_COUNTRY_PROFILES: dict[str, CountryMarketProfile] = {
     "FR": CountryMarketProfile(
         "FR", "France", "Europe", 68.0, 92.0, 1.15, 1.14, 1.18, 1.10, "EUR",
         ("Ile-de-France", "Auvergne-Rhone-Alpes", "Provence"),
+    ),
+    "IT": CountryMarketProfile(
+        "IT", "Italy", "Europe", 59.0, 87.0, 1.10, 1.08, 1.14, 1.08, "EUR",
+        ("Lombardy", "Lazio", "Veneto", "Piedmont"),
+    ),
+    "ES": CountryMarketProfile(
+        "ES", "Spain", "Europe", 48.0, 95.0, 1.12, 1.10, 1.12, 1.10, "EUR",
+        ("Madrid", "Catalonia", "Andalusia", "Valencia"),
+    ),
+    "NL": CountryMarketProfile(
+        "NL", "Netherlands", "Europe", 18.0, 99.0, 1.34, 1.26, 1.30, 1.18, "EUR",
+        ("North Holland", "South Holland", "Utrecht", "North Brabant"),
     ),
     "JP": CountryMarketProfile(
         "JP", "Japan", "East Asia", 124.0, 86.0, 1.12, 1.18, 1.22, 1.06, "JPY",
@@ -353,33 +366,48 @@ def _compute_country_factor(
     *,
     is_b2b: bool,
 ) -> float:
-    """Multi-factor market scaling factor relative to India baseline (1.0).
+    """Population-first market scaling factor relative to India baseline (1.0).
 
-    Uses:
-    - Country population and market size (via internet population)
-    - Internet penetration
-    - Digital market maturity (search behaviour index & digital business maturity)
-    - B2B vs B2C segment factor
+    Formula:
+    1. Primary size factor: weighted ratio of total population (70%) and internet
+       population (30%), gently damped with exponent 0.52 so smaller nations remain
+       commercially realistic while staying anchored to population size:
+           size_scale = (0.70 * (pop / in_pop) + 0.30 * (inet_pop / in_inet_pop)) ** 0.52
+    2. Secondary digital-maturity & segment factors (heavily damped with exponent 0.25
+       so they refine peer rankings without overriding population scale):
+           secondary = (behaviour_ratio ** 0.25) * (maturity_ratio ** 0.25) * (segment_ratio ** 0.25)
+    3. Guardrail: if a country's actual population is smaller than India's, secondary
+       factors may never push its scaling factor above India (capped <= 0.92).
+       Countries larger than India are uncapped up to 1.80.
     """
     if profile.code == "IN":
         return 1.0
 
+    in_pop = max(1.0, india_profile.population_millions)
+    c_pop = max(0.5, profile.population_millions)
     in_inet = max(1.0, india_profile.internet_population_millions)
     c_inet = max(0.5, profile.internet_population_millions)
-    # Damped internet-population ratio so country size works alongside maturity
-    inet_scale = (c_inet / in_inet) ** 0.38
-    behaviour_scale = profile.search_behaviour_index / max(
-        0.1, india_profile.search_behaviour_index
-    )
-    maturity_scale = profile.digital_business_maturity / max(
-        0.1, india_profile.digital_business_maturity
-    )
+
+    base_size_ratio = 0.70 * (c_pop / in_pop) + 0.30 * (c_inet / in_inet)
+    size_scale = base_size_ratio ** 0.52
+
+    behaviour_scale = (
+        profile.search_behaviour_index / max(0.1, india_profile.search_behaviour_index)
+    ) ** 0.25
+    maturity_scale = (
+        profile.digital_business_maturity / max(0.1, india_profile.digital_business_maturity)
+    ) ** 0.25
     segment_scale = (
-        profile.b2b_factor / max(0.1, india_profile.b2b_factor)
+        (profile.b2b_factor / max(0.1, india_profile.b2b_factor)) ** 0.25
         if is_b2b
-        else profile.b2c_factor / max(0.1, india_profile.b2c_factor)
+        else (profile.b2c_factor / max(0.1, india_profile.b2c_factor)) ** 0.25
     )
-    return round(max(0.18, min(3.2, inet_scale * behaviour_scale * maturity_scale * segment_scale)), 2)
+
+    raw_factor = size_scale * behaviour_scale * maturity_scale * segment_scale
+    if profile.population_millions < india_profile.population_millions:
+        raw_factor = min(raw_factor, 0.92)
+
+    return round(max(0.08, min(1.80, raw_factor)), 2)
 
 
 def _round_to_step(val: float, step: int) -> int:
