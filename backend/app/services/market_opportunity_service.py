@@ -18,7 +18,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
+import hashlib
 import math
+import re
 from typing import Any
 from uuid import UUID
 
@@ -137,19 +139,74 @@ _FALLBACK_PROFILE = CountryMarketProfile(
     "OTHER", "International Market", "Global", 50.0, 70.0, 0.95, 0.92, 1.00, 1.00, "USD", ()
 )
 
-_CATEGORY_WEIGHTS: dict[str, float] = {
-    "Healthcare & Dental": 1.12,
-    "Hospitality & Food": 1.18,
-    "Fitness & Wellness": 0.96,
-    "Beauty & Personal Care": 1.05,
-    "Education & Training": 1.08,
-    "Retail & Local Commerce": 1.10,
-    "Manufacturing & Industrial": 0.98,
-    "Wholesale & Distribution": 1.02,
-    "Export & Import Trade": 0.92,
-    "Technology & B2B Services": 1.15,
-    "General Local Business": 1.00,
+# Category demand priors expressed as (demand_position [0..1], intent_affinity [0..1], spread_frac).
+# Used when a keyword does not match a more specific keyword profile below.
+_CATEGORY_DEMAND_PROFILES: dict[str, tuple[float, float, float]] = {
+    "Hospitality & Food": (0.80, 0.72, 0.38),
+    "Healthcare & Dental": (0.64, 0.85, 0.36),
+    "Education & Training": (0.55, 0.80, 0.38),
+    "Retail & Local Commerce": (0.58, 0.65, 0.40),
+    "Beauty & Personal Care": (0.34, 0.56, 0.36),
+    "Fitness & Wellness": (0.24, 0.64, 0.34),
+    "Manufacturing & Industrial": (0.78, 0.72, 0.40),
+    "Wholesale & Distribution": (0.56, 0.66, 0.38),
+    "Export & Import Trade": (0.30, 0.82, 0.36),
+    "Technology & B2B Services": (0.66, 0.78, 0.40),
+    "General Local Business": (0.50, 0.68, 0.38),
 }
+
+# Domain-logical demand profiles for common B2C and B2B keywords:
+#   (demand_position [0..1], intent_affinity [0..1], spread_frac)
+# Longer / more specific phrases are matched before single tokens.
+_KEYWORD_DEMAND_PROFILES: dict[str, tuple[float, float, float]] = {
+    # B2C high-frequency everyday essentials & hospitality
+    "restaurant": (0.90, 0.64, 0.38),
+    "hotel": (0.81, 0.88, 0.39),
+    "resort": (0.60, 0.86, 0.42),
+    "cafe": (0.66, 0.56, 0.36),
+    "bakery": (0.48, 0.48, 0.34),
+    # B2C healthcare
+    "hospital": (0.72, 0.78, 0.39),
+    "dental clinic": (0.51, 0.86, 0.36),
+    "dentist": (0.47, 0.86, 0.35),
+    "pharmacy": (0.69, 0.56, 0.34),
+    "medical store": (0.63, 0.52, 0.34),
+    "clinic": (0.56, 0.80, 0.36),
+    "doctor": (0.71, 0.78, 0.36),
+    # B2C education
+    "school": (0.64, 0.84, 0.40),
+    "coaching institute": (0.44, 0.80, 0.38),
+    "coaching": (0.42, 0.78, 0.38),
+    "tuition": (0.31, 0.66, 0.35),
+    "preschool": (0.28, 0.74, 0.36),
+    # B2C personal care & fitness
+    "salon": (0.37, 0.60, 0.36),
+    "spa": (0.33, 0.70, 0.38),
+    "beauty parlour": (0.25, 0.52, 0.34),
+    "beauty parlor": (0.25, 0.52, 0.34),
+    "parlour": (0.24, 0.50, 0.34),
+    "gym": (0.16, 0.68, 0.34),
+    "fitness": (0.22, 0.66, 0.36),
+    "yoga": (0.20, 0.64, 0.35),
+    # B2B trade, manufacturing & sourcing
+    "manufacturer": (0.84, 0.78, 0.42),
+    "manufacturing": (0.80, 0.76, 0.40),
+    "supplier": (0.71, 0.66, 0.40),
+    "wholesaler": (0.56, 0.58, 0.38),
+    "wholesale": (0.54, 0.56, 0.38),
+    "distributor": (0.43, 0.64, 0.38),
+    "exporter": (0.28, 0.86, 0.36),
+    "importer": (0.16, 0.82, 0.36),
+    "packaging": (0.62, 0.72, 0.38),
+    "logistics": (0.68, 0.74, 0.40),
+    "software": (0.77, 0.88, 0.40),
+    "agency": (0.49, 0.80, 0.36),
+    "consultant": (0.39, 0.76, 0.36),
+}
+
+_SORTED_PROFILE_TERMS: tuple[str, ...] = tuple(
+    sorted(_KEYWORD_DEMAND_PROFILES.keys(), key=len, reverse=True)
+)
 
 _PEER_COMPARISON_CODES: tuple[str, ...] = ("IN", "US", "GB", "AE", "SG")
 
@@ -325,11 +382,168 @@ def _compute_country_factor(
     return round(max(0.18, min(3.2, inet_scale * behaviour_scale * maturity_scale * segment_scale)), 2)
 
 
+def _round_to_step(val: float, step: int) -> int:
+    if step <= 1:
+        return _round_exact(val)
+    return _round_exact(val / step) * step
+
+
+def _clamp_int(val: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, val))
+
+
+def _keyword_signature_unit(normalized_keyword: str, salt: str) -> float:
+    """Stable deterministic pseudo-uniform float in [0.0, 1.0) using SHA-256."""
+    digest = hashlib.sha256(f"{salt}:{normalized_keyword}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big") / 4294967296.0
+
+
+def _resolve_keyword_profile(
+    normalized_keyword: str, category: str
+) -> tuple[float, float, float]:
+    """Return deterministic (demand_position, intent_affinity, spread_frac) for a keyword.
+
+    Combines:
+    1. Domain-specific keyword demand/intent profile (matched on word boundaries).
+    2. Category-level baseline prior when no specific keyword profile matches.
+    3. Small stable SHA-256 signature offset so even sibling keywords in the same
+       category (e.g., 'dental clinic' vs 'skin clinic') receive distinct yet
+       reproducible estimates across refreshes and server restarts.
+    """
+    matched: tuple[float, float, float] | None = None
+    exact_match = False
+    if normalized_keyword in _KEYWORD_DEMAND_PROFILES:
+        matched = _KEYWORD_DEMAND_PROFILES[normalized_keyword]
+        exact_match = True
+    else:
+        for term in _SORTED_PROFILE_TERMS:
+            if term.isascii():
+                if re.search(rf"\b{re.escape(term)}(?:s|es)?\b", normalized_keyword):
+                    matched = _KEYWORD_DEMAND_PROFILES[term]
+                    break
+            elif term in normalized_keyword:
+                matched = _KEYWORD_DEMAND_PROFILES[term]
+                break
+
+    if matched is not None:
+        base_demand, base_intent, base_spread = matched
+        # Exact curated keywords stay tightly anchored to their domain profile.
+        # Partial phrases (e.g. 'packaging manufacturer') shift slightly by keyword hash.
+        jitter_amp = 0.0 if exact_match else 0.08
+        intent_amp = 0.0 if exact_match else 0.06
+    else:
+        base_demand, base_intent, base_spread = _CATEGORY_DEMAND_PROFILES.get(
+            category, _CATEGORY_DEMAND_PROFILES["General Local Business"]
+        )
+        # Unknown keywords differentiate widely within their category band.
+        jitter_amp = 0.28
+        intent_amp = 0.14
+
+    d_shift = (_keyword_signature_unit(normalized_keyword, "demand") - 0.5) * 2.0 * jitter_amp
+    i_shift = (_keyword_signature_unit(normalized_keyword, "intent") - 0.5) * 2.0 * intent_amp
+    s_shift = (_keyword_signature_unit(normalized_keyword, "spread") - 0.5) * 0.08
+
+    demand_pos = max(0.02, min(0.98, base_demand + d_shift))
+    intent_aff = max(0.05, min(0.95, base_intent + i_shift))
+    spread_frac = max(0.28, min(0.48, base_spread + s_shift))
+    return demand_pos, intent_aff, spread_frac
+
+
+def _compute_india_keyword_baseline(
+    cfg: MarketScenarioSettings,
+    *,
+    normalized_keyword: str,
+    is_b2b: bool,
+    category: str,
+) -> tuple[int, int, int, int]:
+    """Compute deterministic keyword-specific India baseline strictly inside admin limits.
+
+    Default limits:
+    - B2C / General: searches 12,000–20,000; intent 8,000–15,000
+    - B2B:           searches  6,000–10,000; intent 4,500–7,500
+
+    Guarantees:
+    - base_s_min <= s_min <= s_max <= base_s_max
+    - base_i_min <= i_min <= i_max <= base_i_max
+    - i_min <= s_min and i_max <= s_max
+    - Different keywords produce logically differentiated estimates
+    - Identical (keyword, segment) always produces the exact same estimate
+    """
+    if is_b2b:
+        base_s_min = int(cfg.india_b2b_search_min)
+        base_s_max = max(base_s_min, int(cfg.india_b2b_search_max))
+        base_i_min = min(base_s_min, int(cfg.india_b2b_intent_min))
+        base_i_max = min(base_s_max, max(base_i_min, int(cfg.india_b2b_intent_max)))
+    else:
+        base_s_min = int(cfg.india_general_search_min)
+        base_s_max = max(base_s_min, int(cfg.india_general_search_max))
+        base_i_min = min(base_s_min, int(cfg.india_general_intent_min))
+        base_i_max = min(base_s_max, max(base_i_min, int(cfg.india_general_intent_max)))
+
+    s_span = base_s_max - base_s_min
+    i_span = base_i_max - base_i_min
+    if s_span == 0:
+        return base_s_min, base_s_max, base_i_min, base_i_max
+
+    demand_pos, intent_aff, spread_frac = _resolve_keyword_profile(normalized_keyword, category)
+    step = 50 if s_span >= 1500 else 10
+
+    # Place search window [s_min, s_max] deterministically inside [base_s_min, base_s_max]
+    width = s_span * spread_frac
+    avail_center = s_span - width
+    raw_s_min = base_s_min + avail_center * demand_pos
+    raw_s_max = raw_s_min + width
+
+    s_min = _clamp_int(_round_to_step(raw_s_min, step), base_s_min, base_s_max)
+    s_max = _clamp_int(_round_to_step(raw_s_max, step), s_min, base_s_max)
+
+    # Compute intent rate anchored to the segment's natural min/max intent ratio
+    # and adjusted smoothly by keyword intent affinity.
+    ratio_at_min = base_i_min / max(1, base_s_min)
+    ratio_at_max = base_i_max / max(1, base_s_max)
+    base_ratio_lo = min(ratio_at_min, ratio_at_max)
+    base_ratio_hi = max(ratio_at_min, ratio_at_max)
+    # Keep a natural band even when admin bounds share the same ratio (e.g. B2B 75%/75%)
+    eff_lo = max(0.50, base_ratio_lo - 0.015)
+    eff_hi = min(0.90, base_ratio_hi + 0.015)
+    target_mid_ratio = eff_lo + (eff_hi - eff_lo) * intent_aff
+    ratio_half_band = 0.018 + 0.010 * intent_aff
+
+    i_rate_low = max(0.45, min(0.85, target_mid_ratio - ratio_half_band))
+    i_rate_high = max(i_rate_low, min(0.88, target_mid_ratio + ratio_half_band))
+
+    raw_i_min = s_min * i_rate_low
+    raw_i_max = s_max * i_rate_high
+
+    # Also blend softly with intent_aff position if the ratio-based values sit outside bounds
+    if i_span > 0:
+        i_min = _clamp_int(_round_to_step(raw_i_min, step), base_i_min, min(base_i_max, s_min))
+        i_max = _clamp_int(_round_to_step(raw_i_max, step), i_min, min(base_i_max, s_max))
+    else:
+        i_min = min(base_i_min, s_min)
+        i_max = min(base_i_max, s_max)
+
+    # Ensure strictly sensible ordering when space permits
+    if s_max == s_min and base_s_max > base_s_min:
+        if s_max < base_s_max:
+            s_max = min(base_s_max, s_min + step)
+        else:
+            s_min = max(base_s_min, s_max - step)
+    if i_max == i_min and min(base_i_max, s_max) > base_i_min:
+        if i_max < min(base_i_max, s_max):
+            i_max = min(base_i_max, s_max, i_min + step)
+        else:
+            i_min = max(base_i_min, i_max - step)
+
+    return s_min, s_max, i_min, i_max
+
+
 def _estimate_illustrative_pair(
     cfg: MarketScenarioSettings,
     profile: CountryMarketProfile,
     india_profile: CountryMarketProfile,
     *,
+    normalized_keyword: str,
     is_b2b: bool,
     category: str,
     scope: GeographicScope,
@@ -338,46 +552,42 @@ def _estimate_illustrative_pair(
 ) -> tuple[int, int, int, int, int, int, float]:
     """Return (search_min, search_max, intent_min, intent_max, intent_pct_min, intent_pct_max, country_factor).
 
-    India baseline (country_scaling_factor = 1.0):
+    India baseline (country_scaling_factor = 1.0) varies deterministically per keyword
+    within the strict manager-defined envelope:
     - B2C / General: 12,000–20,000 searches; 8,000–15,000 website-opening intent
     - B2B:           6,000–10,000 searches;  4,500–7,500 website-opening intent
 
-    Foreign countries apply the exact same ``country_scaling_factor`` to BOTH
-    search volume and website-opening intent for mathematical consistency.
+    Foreign countries apply the exact same ``country_scaling_factor`` to that
+    keyword-specific baseline for both search volume and website-opening intent.
     """
-    if is_b2b:
-        base_s_min = float(cfg.india_b2b_search_min)
-        base_s_max = float(cfg.india_b2b_search_max)
-        base_i_min = float(cfg.india_b2b_intent_min)
-        base_i_max = float(cfg.india_b2b_intent_max)
-    else:
-        base_s_min = float(cfg.india_general_search_min)
-        base_s_max = float(cfg.india_general_search_max)
-        base_i_min = float(cfg.india_general_intent_min)
-        base_i_max = float(cfg.india_general_intent_max)
-
-    pct_min = _round_pct(base_i_min, base_s_min)
-    pct_max = _round_pct(base_i_max, base_s_max)
+    kw_s_min, kw_s_max, kw_i_min, kw_i_max = _compute_india_keyword_baseline(
+        cfg,
+        normalized_keyword=normalized_keyword,
+        is_b2b=is_b2b,
+        category=category,
+    )
     c_factor = _compute_country_factor(profile, india_profile, is_b2b=is_b2b)
 
-    # Return exact India baselines whenever evaluating the primary India market result
+    # Primary India result stays strictly inside manager-defined India bounds
     if use_exact_baseline and profile.code == "IN":
+        pct_a = _round_pct(kw_i_min, kw_s_min)
+        pct_b = _round_pct(kw_i_max, kw_s_max)
         return (
-            int(base_s_min),
-            int(base_s_max),
-            int(base_i_min),
-            int(base_i_max),
-            min(pct_min, pct_max),
-            max(pct_min, pct_max),
+            kw_s_min,
+            kw_s_max,
+            kw_i_min,
+            kw_i_max,
+            min(pct_a, pct_b),
+            max(pct_a, pct_b),
             1.0,
         )
 
-    # For foreign primary results, scale both search volume & intent by the exact country factor
+    # For foreign primary results, scale the keyword-specific baseline by c_factor
     if use_exact_baseline and profile.code != "IN":
-        s_min = _round_exact(base_s_min * c_factor)
-        s_max = max(s_min, _round_exact(base_s_max * c_factor))
-        i_min = min(s_min, _round_exact(base_i_min * c_factor))
-        i_max = max(i_min, min(s_max, _round_exact(base_i_max * c_factor)))
+        s_min = _round_exact(kw_s_min * c_factor)
+        s_max = max(s_min, _round_exact(kw_s_max * c_factor))
+        i_min = min(s_min, _round_exact(kw_i_min * c_factor))
+        i_max = max(i_min, min(s_max, _round_exact(kw_i_max * c_factor)))
         eff_pct_min = _round_pct(i_min, s_min)
         eff_pct_max = _round_pct(i_max, s_max)
         return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
@@ -385,10 +595,10 @@ def _estimate_illustrative_pair(
     # Sub-national bars inside location_comparison apply geographic coverage multiplier
     cov_factor = _coverage_multiplier(scope, radius_km)
     combined = c_factor * cov_factor
-    s_min = _round_exact(base_s_min * combined)
-    s_max = max(s_min, _round_exact(base_s_max * combined))
-    i_min = min(s_min, _round_exact(base_i_min * combined))
-    i_max = max(i_min, min(s_max, _round_exact(base_i_max * combined)))
+    s_min = _round_exact(kw_s_min * combined)
+    s_max = max(s_min, _round_exact(kw_s_max * combined))
+    i_min = min(s_min, _round_exact(kw_i_min * combined))
+    i_max = max(i_min, min(s_max, _round_exact(kw_i_max * combined)))
     eff_pct_min = _round_pct(i_min, s_min)
     eff_pct_max = _round_pct(i_max, s_max)
     return s_min, s_max, i_min, i_max, min(eff_pct_min, eff_pct_max), max(eff_pct_min, eff_pct_max), c_factor
@@ -453,6 +663,7 @@ def analyse_market_opportunity(
     }
 
     factors_considered = [
+        "Keyword-specific demand & intent profile",
         "Internet population & penetration",
         "Country search behaviour index",
         "Digital business maturity",
@@ -583,6 +794,7 @@ def analyse_market_opportunity(
         scenarios,
         profile,
         india_profile,
+        normalized_keyword=normalized_kw,
         is_b2b=is_b2b,
         category=category,
         scope=scope,
@@ -607,6 +819,7 @@ def analyse_market_opportunity(
             scenarios,
             profile,
             india_profile,
+            normalized_keyword=normalized_kw,
             is_b2b=is_b2b,
             category=category,
             scope=scope,
@@ -630,6 +843,7 @@ def analyse_market_opportunity(
                 scenarios,
                 profile,
                 india_profile,
+                normalized_keyword=normalized_kw,
                 is_b2b=is_b2b,
                 category=category,
                 scope="state",
@@ -654,6 +868,7 @@ def analyse_market_opportunity(
         scenarios,
         profile,
         india_profile,
+        normalized_keyword=normalized_kw,
         is_b2b=is_b2b,
         category=category,
         scope="country",
@@ -684,6 +899,7 @@ def analyse_market_opportunity(
             scenarios,
             peer_profile,
             india_profile,
+            normalized_keyword=normalized_kw,
             is_b2b=is_b2b,
             category=category,
             scope="country",

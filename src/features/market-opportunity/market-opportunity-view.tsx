@@ -4,12 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowRight,
   BarChart3,
-  CheckCircle2,
   Globe2,
-  Info,
   Loader2,
   MapPin,
   Search,
@@ -285,7 +282,13 @@ export function MarketOpportunityView() {
         badge={
           result ? (
             <Badge
-              variant={result.data_source_mode === "live_provider" ? "success" : "warning"}
+              variant={
+                result.data_source_mode === "live_provider"
+                  ? "success"
+                  : result.data_source_mode === "unavailable"
+                    ? "destructive"
+                    : "outline"
+              }
             >
               {result.data_source_label}
             </Badge>
@@ -565,46 +568,18 @@ export function MarketOpportunityView() {
                   ) : null}
                 </div>
               </div>
-              <Badge
-                variant={result.data_source_mode === "live_provider" ? "success" : "warning"}
-                className="shrink-0"
-              >
-                {result.data_source_label}
-              </Badge>
             </div>
           </div>
 
-          {/* Strict Data Provenance Banner */}
-          <div
-            className={`flex items-start gap-3 rounded-xl border p-4 text-xs ${
-              result.is_illustrative
-                ? "border-amber-300 bg-amber-50 text-amber-950"
-                : result.data_source_mode === "live_provider"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                  : "border-red-200 bg-red-50 text-red-950"
-            }`}
-          >
-            {result.is_illustrative ? (
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
-            ) : result.data_source_mode === "live_provider" ? (
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
-            ) : (
-              <Info className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden="true" />
-            )}
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold">{result.data_source_label}</span>
-                {result.provider_citation ? (
-                  <Badge variant="success">Source: {result.provider_citation}</Badge>
-                ) : result.is_illustrative ? (
-                  <Badge variant="warning">
-                    {isHi ? "वास्तविक Google खोज संख्या नहीं" : "Simulated Scenario — Not Actual Google Data"}
-                  </Badge>
-                ) : null}
-              </div>
-              <p className="leading-relaxed opacity-90">{result.disclaimer}</p>
+          {result.data_source_mode === "unavailable" ? (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+              <span>{result.disclaimer}</span>
             </div>
-          </div>
+          ) : null}
 
           {/* 3 Hero Demand Metric Cards */}
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
