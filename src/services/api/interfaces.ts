@@ -560,6 +560,7 @@ export interface MarketScenarioSettings {
   india_b2b_intent_max: number;
   lost_opportunity_share_pct_min: number;
   lost_opportunity_share_pct_max: number;
+  country_overrides?: Array<Record<string, unknown>>;
 }
 
 export interface MarketOpportunityService {

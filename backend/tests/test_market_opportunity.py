@@ -763,3 +763,339 @@ def test_keyword_variation_bounds_and_scaling_without_db() -> None:
     assert 15000 <= custom_res.metrics.estimated_monthly_search_volume_min < custom_res.metrics.estimated_monthly_search_volume_max <= 25000
     assert 10000 <= custom_res.metrics.estimated_website_opening_intent_min < custom_res.metrics.estimated_website_opening_intent_max <= 18000
 
+
+def test_dynamic_india_baseline_updates_recalculate_all_countries_and_validate() -> None:
+    """Verify dynamic India B2C/B2B updates, persistence, validation, foreign scaling,
+    keyword differentiation, country_overrides preservation, and live provider independence
+    without requiring a live PostgreSQL instance."""
+    from decimal import Decimal, ROUND_HALF_UP
+    from pydantic import ValidationError
+
+    from app.schemas.market_opportunity import (
+        CountryOverrideConfig,
+        MarketOpportunityRequest,
+        MarketScenarioSettings,
+        MarketScenarioSettingsUpdate,
+    )
+    from app.services.market_opportunity_service import (
+        analyse_market_opportunity,
+        get_market_scenario_settings,
+        save_market_scenario_settings,
+    )
+
+    def rhu(v: float) -> int:
+        return int(Decimal(str(v)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+    class _InMemorySettingsDb:
+        def __init__(self, initial: dict | None = None):
+            self.row: SystemSetting | None = (
+                SystemSetting(key=MARKET_SCENARIOS_SETTING_KEY, value_json=initial)
+                if initial is not None
+                else None
+            )
+            self.flushed = 0
+
+        def scalar(self, _stmt):
+            return self.row
+
+        def add(self, obj):
+            self.row = obj
+
+        def flush(self):
+            self.flushed += 1
+
+    class _UnconfiguredKw:
+        def health(self):
+            return ProviderHealth(
+                provider_id="dataforseo_keywords",
+                category="keyword_data",
+                configured=False,
+                enabled=False,
+                attribution="DataForSEO",
+                pricing_model="paid",
+                india_coverage="yes",
+            )
+
+        def fetch_metrics(self, *_args, **_kwargs):
+            return None
+
+    class _UnconfiguredReg:
+        keyword_provider = _UnconfiguredKw()
+
+    reg = _UnconfiguredReg()
+    actor = uuid4()
+
+    # 1. Missing setting safely returns exact defaults
+    db = _InMemorySettingsDb()
+    defaults = get_market_scenario_settings(db)  # type: ignore[arg-type]
+    assert defaults.india_general_search_min == 12000
+    assert defaults.india_general_search_max == 20000
+    assert defaults.india_general_intent_min == 8000
+    assert defaults.india_general_intent_max == 15000
+    assert defaults.india_b2b_search_min == 6000
+    assert defaults.india_b2b_search_max == 10000
+    assert defaults.india_b2b_intent_min == 4500
+    assert defaults.india_b2b_intent_max == 7500
+
+    # 2. Seed existing country_overrides and ensure omitted updates preserve them
+    seed_override = CountryOverrideConfig(
+        code="NZ",
+        name="New Zealand",
+        region="Oceania",
+        population_millions=5.2,
+        internet_penetration_pct=96.0,
+        search_behaviour_index=1.22,
+        digital_business_maturity=1.18,
+        b2b_factor=1.15,
+        b2c_factor=1.15,
+        currency_code="NZD",
+    )
+    save_market_scenario_settings(
+        db,  # type: ignore[arg-type]
+        payload=MarketScenarioSettingsUpdate(country_overrides=[seed_override]),
+        actor_user_id=actor,
+    )
+
+    # 3. Admin updates BOTH India B2C and India B2B baselines (omitting country_overrides)
+    updated_payload = MarketScenarioSettingsUpdate(
+        india_general_search_min=20000,
+        india_general_search_max=32000,
+        india_general_intent_min=14000,
+        india_general_intent_max=24000,
+        india_b2b_search_min=9000,
+        india_b2b_search_max=15000,
+        india_b2b_intent_min=6500,
+        india_b2b_intent_max=11000,
+    )
+    saved = save_market_scenario_settings(
+        db,  # type: ignore[arg-type]
+        payload=updated_payload,
+        actor_user_id=actor,
+    )
+    assert db.flushed >= 2
+    assert len(saved.country_overrides) == 1
+    assert saved.country_overrides[0].code == "NZ"
+
+    # Simulate server restart by reading straight back from stored value_json in a fresh DB wrapper
+    restarted_db = _InMemorySettingsDb(initial=dict(db.row.value_json))  # type: ignore[union-attr]
+    persisted = get_market_scenario_settings(restarted_db)  # type: ignore[arg-type]
+    assert persisted.india_general_search_min == 20000
+    assert persisted.india_general_search_max == 32000
+    assert persisted.india_general_intent_min == 14000
+    assert persisted.india_general_intent_max == 24000
+    assert persisted.india_b2b_search_min == 9000
+    assert persisted.india_b2b_search_max == 15000
+    assert persisted.india_b2b_intent_min == 6500
+    assert persisted.india_b2b_intent_max == 11000
+
+    # 4. Keyword-specific differentiation stays intact for BOTH B2C & B2B after update
+    b2c_kws = ("restaurant", "hotel", "hospital", "dental clinic", "gym")
+    b2c_in = {
+        kw: analyse_market_opportunity(
+            restarted_db,  # type: ignore[arg-type]
+            payload=MarketOpportunityRequest(keyword=kw, country_code="IN"),
+            registry=reg,  # type: ignore[arg-type]
+        )
+        for kw in b2c_kws
+    }
+    assert len({(r.metrics.estimated_monthly_search_volume_min, r.metrics.estimated_monthly_search_volume_max) for r in b2c_in.values()}) == len(b2c_kws)
+    for kw, r in b2c_in.items():
+        assert 20000 <= r.metrics.estimated_monthly_search_volume_min < r.metrics.estimated_monthly_search_volume_max <= 32000
+        assert 14000 <= r.metrics.estimated_website_opening_intent_min < r.metrics.estimated_website_opening_intent_max <= 24000
+
+    b2b_kws = ("manufacturer", "supplier", "wholesaler", "exporter")
+    b2b_in = {
+        kw: analyse_market_opportunity(
+            restarted_db,  # type: ignore[arg-type]
+            payload=MarketOpportunityRequest(keyword=kw, country_code="IN"),
+            registry=reg,  # type: ignore[arg-type]
+        )
+        for kw in b2b_kws
+    }
+    assert len({(r.metrics.estimated_monthly_search_volume_min, r.metrics.estimated_monthly_search_volume_max) for r in b2b_in.values()}) == len(b2b_kws)
+    for kw, r in b2b_in.items():
+        assert 9000 <= r.metrics.estimated_monthly_search_volume_min < r.metrics.estimated_monthly_search_volume_max <= 15000
+        assert 6500 <= r.metrics.estimated_website_opening_intent_min < r.metrics.estimated_website_opening_intent_max <= 11000
+
+    # 5. ALL supported foreign countries recalculate strictly from updated India baseline × factor
+    foreign_codes = ("US", "AE", "GB", "DE", "FR", "IT", "ES", "NL", "CA", "AU", "SG")
+    for cc in foreign_codes:
+        r_b2c = analyse_market_opportunity(
+            restarted_db,  # type: ignore[arg-type]
+            payload=MarketOpportunityRequest(keyword="dental clinic", country_code=cc),
+            registry=reg,  # type: ignore[arg-type]
+        )
+        f_c = r_b2c.coverage.country_scaling_factor
+        assert f_c is not None and 0.08 <= f_c < 1.0
+        base_c = b2c_in["dental clinic"].metrics
+        assert r_b2c.metrics.estimated_monthly_search_volume_min == rhu(base_c.estimated_monthly_search_volume_min * f_c)
+        assert r_b2c.metrics.estimated_monthly_search_volume_max == rhu(base_c.estimated_monthly_search_volume_max * f_c)
+        assert r_b2c.metrics.estimated_website_opening_intent_min == rhu(base_c.estimated_website_opening_intent_min * f_c)
+        assert r_b2c.metrics.estimated_website_opening_intent_max == rhu(base_c.estimated_website_opening_intent_max * f_c)
+
+        r_b2b = analyse_market_opportunity(
+            restarted_db,  # type: ignore[arg-type]
+            payload=MarketOpportunityRequest(keyword="manufacturer", country_code=cc),
+            registry=reg,  # type: ignore[arg-type]
+        )
+        f_b = r_b2b.coverage.country_scaling_factor
+        assert f_b is not None and 0.08 <= f_b < 1.0
+        base_b = b2b_in["manufacturer"].metrics
+        assert r_b2b.metrics.estimated_monthly_search_volume_min == rhu(base_b.estimated_monthly_search_volume_min * f_b)
+        assert r_b2b.metrics.estimated_monthly_search_volume_max == rhu(base_b.estimated_monthly_search_volume_max * f_b)
+        assert r_b2b.metrics.estimated_website_opening_intent_min == rhu(base_b.estimated_website_opening_intent_min * f_b)
+        assert r_b2b.metrics.estimated_website_opening_intent_max == rhu(base_b.estimated_website_opening_intent_max * f_b)
+
+    # 6. Strict validation rejects negative values, min >= max, and intent > search
+    invalid_cases = [
+        {"india_general_search_min": -100},
+        {"india_general_search_min": 20000, "india_general_search_max": 20000},
+        {"india_general_search_min": 25000, "india_general_search_max": 20000},
+        {"india_general_intent_min": 15000, "india_general_intent_max": 12000},
+        {"india_general_intent_min": 13000},  # > default search min 12000
+        {"india_general_intent_max": 21000},  # > default search max 20000
+        {"india_b2b_search_min": -50},
+        {"india_b2b_search_min": 10000, "india_b2b_search_max": 9000},
+        {"india_b2b_intent_min": 7000},  # > default b2b search min 6000
+        {"india_b2b_intent_max": 11000},  # > default b2b search max 10000
+        {"lost_opportunity_share_pct_min": 75, "lost_opportunity_share_pct_max": 75},
+    ]
+    for bad in invalid_cases:
+        with pytest.raises(ValidationError):
+            save_market_scenario_settings(
+                restarted_db,  # type: ignore[arg-type]
+                payload=MarketScenarioSettings(**bad),
+                actor_user_id=actor,
+            )
+
+    # 7. DataForSEO live mode remains completely unaffected by updated India baseline
+    class _LiveKw:
+        def health(self):
+            return ProviderHealth(
+                provider_id="dataforseo_keywords",
+                category="keyword_data",
+                configured=True,
+                enabled=True,
+                attribution="DataForSEO",
+                pricing_model="paid",
+                india_coverage="yes",
+            )
+
+        def fetch_metrics(self, keyword, *, location_name, language="en"):
+            return KeywordMetricResult(
+                provider_id="dataforseo_keywords",
+                keyword=keyword,
+                search_volume_min=1000,
+                search_volume_max=2000,
+                source_period="monthly_avg_12m",
+                confidence="medium",
+            )
+
+    class _LiveReg:
+        keyword_provider = _LiveKw()
+
+    live = analyse_market_opportunity(
+        restarted_db,  # type: ignore[arg-type]
+        payload=MarketOpportunityRequest(keyword="dental clinic", country_code="IN"),
+        registry=_LiveReg(),  # type: ignore[arg-type]
+    )
+    assert live.data_source_mode == "live_provider"
+    assert live.is_illustrative is False
+    assert live.metrics.estimated_monthly_search_volume_min == 1000
+    assert live.metrics.estimated_monthly_search_volume_max == 2000
+    assert live.metrics.estimated_website_opening_intent_min == 700
+    assert live.metrics.illustrative_intent_pct_min is None
+
+
+def test_market_scenarios_admin_rbac_and_validation_http_without_db() -> None:
+    """Verify non-admin roles are blocked (403), unauthenticated blocked (401),
+    and invalid PUT payloads return HTTP 422 via FastAPI without requiring DATABASE_URL."""
+    from datetime import datetime, timezone
+    from app.api.deps import get_current_user
+    from app.db.session import get_db
+
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        APP_ENV="test",
+        LOG_LEVEL="WARNING",
+        DATABASE_URL="",
+        JWT_SECRET_KEY=TEST_JWT_SECRET,  # type: ignore[arg-type]
+    )
+    app = create_app(settings_override=settings)
+
+    class _FakeDb:
+        def __init__(self):
+            self.row = None
+            self.audits = []
+
+        def scalar(self, _stmt):
+            return self.row
+
+        def add(self, obj):
+            if isinstance(obj, SystemSetting):
+                self.row = obj
+            else:
+                self.audits.append(obj)
+
+        def flush(self):
+            pass
+
+        def commit(self):
+            pass
+
+    fake_db = _FakeDb()
+    app.dependency_overrides[get_db] = lambda: fake_db
+
+    def _mk_user(role: str) -> User:
+        now = datetime.now(timezone.utc)
+        return User(
+            id=uuid4(),
+            name=f"User {role}",
+            email=f"{role}@example.com",
+            password_hash="x",
+            role=role,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+
+    with TestClient(app) as client:
+        # Unauthenticated -> 401
+        assert client.get("/api/v1/admin/settings/market-scenarios").status_code == 401
+        assert client.put("/api/v1/admin/settings/market-scenarios", json={}).status_code == 401
+
+        # Non-admin roles -> 403
+        for role in ("viewer", "member", "manager"):
+            app.dependency_overrides[get_current_user] = lambda r=role: _mk_user(r)
+            assert client.get("/api/v1/admin/settings/market-scenarios").status_code == 403
+            assert client.put("/api/v1/admin/settings/market-scenarios", json={}).status_code == 403
+
+        # Admin -> valid GET/PUT succeeds and audit-logs
+        app.dependency_overrides[get_current_user] = lambda: _mk_user("admin")
+        get_res = client.get("/api/v1/admin/settings/market-scenarios")
+        assert get_res.status_code == 200
+        assert get_res.json()["india_general_search_min"] == 12000
+
+        bad_put = client.put(
+            "/api/v1/admin/settings/market-scenarios",
+            json={**get_res.json(), "india_b2b_intent_max": 12000},
+        )
+        assert bad_put.status_code == 422
+
+        ok_put = client.put(
+            "/api/v1/admin/settings/market-scenarios",
+            json={
+                **get_res.json(),
+                "india_general_search_min": 18000,
+                "india_general_search_max": 28000,
+                "india_general_intent_min": 12000,
+                "india_general_intent_max": 21000,
+            },
+        )
+        assert ok_put.status_code == 200
+        assert ok_put.json()["india_general_search_min"] == 18000
+        assert len(fake_db.audits) == 1
+        assert fake_db.audits[0].action == "admin.market_scenarios_updated"
+        assert fake_db.audits[0].details_json["india_general_intent"] == [12000, 21000]
+
+

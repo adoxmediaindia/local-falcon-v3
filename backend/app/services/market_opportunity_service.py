@@ -244,37 +244,31 @@ def save_market_scenario_settings(
     actor_user_id: UUID,
 ) -> MarketScenarioSettings:
     """Persist admin-updated scenario settings (caller MUST enforce admin RBAC)."""
-    # Ensure min <= max invariants cleanly
-    normalized = payload.model_copy(
-        update={
-            "india_general_search_max": max(
-                payload.india_general_search_min, payload.india_general_search_max
-            ),
-            "india_general_intent_max": max(
-                payload.india_general_intent_min, payload.india_general_intent_max
-            ),
-            "india_general_intent_pct_max": max(
-                payload.india_general_intent_pct_min, payload.india_general_intent_pct_max
-            ),
-            "india_b2b_search_max": max(
-                payload.india_b2b_search_min, payload.india_b2b_search_max
-            ),
-            "india_b2b_intent_max": max(
-                payload.india_b2b_intent_min, payload.india_b2b_intent_max
-            ),
-            "lost_opportunity_share_pct_max": max(
-                payload.lost_opportunity_share_pct_min, payload.lost_opportunity_share_pct_max
-            ),
-        }
-    )
+    from app.schemas.market_opportunity import MarketScenarioSettingsUpdate
+
+    # Strictly validate all ranges (reject negative values, min >= max, intent > search)
+    validated = MarketScenarioSettingsUpdate.model_validate(payload.model_dump())
+
     row = db.scalar(
         select(SystemSetting).where(SystemSetting.key == MARKET_SCENARIOS_SETTING_KEY)
     )
+    data = validated.model_dump()
+    # Preserve existing country_overrides if the caller omitted the field on update
+    if (
+        row is not None
+        and isinstance(row.value_json, dict)
+        and "country_overrides" not in payload.model_fields_set
+        and not data.get("country_overrides")
+        and isinstance(row.value_json.get("country_overrides"), list)
+    ):
+        data["country_overrides"] = row.value_json["country_overrides"]
+
+    normalized = MarketScenarioSettings.model_validate(data)
     if row is None:
         row = SystemSetting(
             key=MARKET_SCENARIOS_SETTING_KEY,
             value_json=normalized.model_dump(),
-            description="Admin-configurable illustrative global market opportunity scenarios.",
+            description="Admin-configurable India baseline volume and illustrative market opportunity settings.",
             updated_by=actor_user_id,
         )
         db.add(row)

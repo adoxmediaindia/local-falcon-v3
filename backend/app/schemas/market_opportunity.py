@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 BusinessTypeInput = Literal["auto", "b2b", "b2c"]
@@ -151,3 +151,47 @@ class MarketScenarioSettings(BaseModel):
     lost_opportunity_share_pct_max: int = Field(default=75, ge=10, le=95)
     # Optional custom country overrides layered over defaults
     country_overrides: list[CountryOverrideConfig] = Field(default_factory=list)
+
+
+class MarketScenarioSettingsUpdate(MarketScenarioSettings):
+    """Strict validation schema for admin updates to India baseline & scenario settings."""
+
+    @model_validator(mode="after")
+    def validate_baseline_ranges(self) -> MarketScenarioSettingsUpdate:
+        if self.india_general_search_min >= self.india_general_search_max:
+            raise ValueError(
+                "India B2C Search Volume Minimum must be lower than Search Volume Maximum."
+            )
+        if self.india_general_intent_min >= self.india_general_intent_max:
+            raise ValueError(
+                "India B2C Website Intent Minimum must be lower than Website Intent Maximum."
+            )
+        if self.india_general_intent_min > self.india_general_search_min:
+            raise ValueError(
+                "India B2C Website Intent Minimum cannot exceed India B2C Search Volume Minimum."
+            )
+        if self.india_general_intent_max > self.india_general_search_max:
+            raise ValueError(
+                "India B2C Website Intent Maximum cannot exceed India B2C Search Volume Maximum."
+            )
+        if self.india_b2b_search_min >= self.india_b2b_search_max:
+            raise ValueError(
+                "India B2B Search Volume Minimum must be lower than Search Volume Maximum."
+            )
+        if self.india_b2b_intent_min >= self.india_b2b_intent_max:
+            raise ValueError(
+                "India B2B Website Intent Minimum must be lower than Website Intent Maximum."
+            )
+        if self.india_b2b_intent_min > self.india_b2b_search_min:
+            raise ValueError(
+                "India B2B Website Intent Minimum cannot exceed India B2B Search Volume Minimum."
+            )
+        if self.india_b2b_intent_max > self.india_b2b_search_max:
+            raise ValueError(
+                "India B2B Website Intent Maximum cannot exceed India B2B Search Volume Maximum."
+            )
+        if self.lost_opportunity_share_pct_min >= self.lost_opportunity_share_pct_max:
+            raise ValueError(
+                "Lost Opportunity % Minimum must be lower than Lost Opportunity % Maximum."
+            )
+        return self

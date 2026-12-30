@@ -28,7 +28,10 @@ from app.services.demand_service import (
     get_demand_multiplier,
     set_demand_multiplier,
 )
-from app.schemas.market_opportunity import MarketScenarioSettings
+from app.schemas.market_opportunity import (
+    MarketScenarioSettings,
+    MarketScenarioSettingsUpdate,
+)
 from app.services.market_opportunity_service import (
     MARKET_SCENARIOS_SETTING_KEY,
     get_market_scenario_settings,
@@ -309,9 +312,9 @@ def admin_get_market_scenarios(
     return get_market_scenario_settings(db)
 
 
-@router.put("/settings/market-scenarios", summary="Update global market illustrative scenario settings (admin only)")
+@router.put("/settings/market-scenarios", summary="Update India baseline volume & market scenario settings (admin only)")
 def admin_update_market_scenarios(
-    payload: MarketScenarioSettings,
+    payload: MarketScenarioSettingsUpdate,
     request: Request,
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
@@ -335,9 +338,21 @@ def admin_update_market_scenarios(
                 updated.india_general_search_min,
                 updated.india_general_search_max,
             ],
+            "india_general_intent": [
+                updated.india_general_intent_min,
+                updated.india_general_intent_max,
+            ],
             "india_b2b_search": [
                 updated.india_b2b_search_min,
                 updated.india_b2b_search_max,
+            ],
+            "india_b2b_intent": [
+                updated.india_b2b_intent_min,
+                updated.india_b2b_intent_max,
+            ],
+            "lost_opportunity_share_pct": [
+                updated.lost_opportunity_share_pct_min,
+                updated.lost_opportunity_share_pct_max,
             ],
         },
         ip_address=request.client.host if request.client else None,

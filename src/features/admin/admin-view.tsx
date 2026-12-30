@@ -13,6 +13,10 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiHttpError } from "@/lib/api-client";
 import {
+  DEFAULT_INDIA_BASELINE_SETTINGS,
+  validateMarketScenarioSettings,
+} from "@/lib/market-scenarios-validation";
+import {
   apiServices,
   type AdminOverview,
   type AdminUserItem,
@@ -35,6 +39,7 @@ export function AdminView() {
   const [branding, setBranding] = useState<AgencyBranding | null>(null);
   const [scenarios, setScenarios] = useState<MarketScenarioSettings | null>(null);
   const [savingScenarios, setSavingScenarios] = useState(false);
+  const [scenarioError, setScenarioError] = useState<string | null>(null);
 
   const [reloadToken, setReloadToken] = useState(0);
   const [loadedKey, setLoadedKey] = useState("");
@@ -176,20 +181,42 @@ export function AdminView() {
   const handleSaveScenarios = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scenarios) return;
+    const validationError = validateMarketScenarioSettings(scenarios);
+    if (validationError) {
+      setScenarioError(validationError);
+      setNotice(null);
+      return;
+    }
     setSavingScenarios(true);
+    setScenarioError(null);
     setNotice(null);
     try {
       const updated = await withRefresh(() =>
         apiServices.admin.updateMarketScenarios(scenarios)
       );
       setScenarios(updated);
-      setNotice("Global market illustrative scenario settings saved and audit-logged.");
+      setNotice(
+        "India Baseline Volume Settings saved and audit-logged. All foreign countries now recalculate automatically from this baseline."
+      );
       setReloadToken((n) => n + 1);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to update scenario settings.");
+      setScenarioError(
+        err instanceof Error
+          ? err.message
+          : "Failed to update India Baseline Volume Settings."
+      );
     } finally {
       setSavingScenarios(false);
     }
+  };
+
+  const handleResetScenarioDefaults = () => {
+    if (!scenarios) return;
+    setScenarioError(null);
+    setScenarios({
+      ...scenarios,
+      ...DEFAULT_INDIA_BASELINE_SETTINGS,
+    });
   };
 
   const handleRoleChange = async (targetId: string, role: UserRole) => {
@@ -337,129 +364,208 @@ export function AdminView() {
         </Card>
       </div>
 
-      {/* Global Market Illustrative Scenario Settings */}
+      {/* India Baseline Volume Settings */}
       <Card>
         <CardHeader>
-          <CardTitle>Global Market Illustrative Scenario Settings (Admin Only)</CardTitle>
+          <CardTitle>India Baseline Volume Settings</CardTitle>
           <CardDescription>
-            Configure sales-demo illustrative baseline ranges shown only when live keyword provider data is unavailable. Never labelled as actual Google data.
+            Adjust India&apos;s B2C and B2B monthly search volume and website-opening intent baselines (used only when live DataForSEO provider data is unavailable). All supported foreign countries (USA, UAE, UK, Germany, France, Italy, Spain, Netherlands, Canada, Australia, Singapore, and others) automatically recalculate using these values multiplied by their population-first country scaling factors. Keyword-specific variation remains active.
           </CardDescription>
         </CardHeader>
         <CardContent>
           {scenarios ? (
-            <form onSubmit={handleSaveScenarios} className="space-y-4">
+            <form onSubmit={handleSaveScenarios} className="space-y-5" noValidate>
+              {scenarioError ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-900"
+                >
+                  {scenarioError}
+                </div>
+              ) : null}
+
               <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
                 <input
                   type="checkbox"
                   checked={scenarios.illustrative_scenarios_enabled}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setScenarioError(null);
                     setScenarios({
                       ...scenarios,
                       illustrative_scenarios_enabled: e.target.checked,
-                    })
-                  }
+                    });
+                  }}
                   className="h-4 w-4 rounded border-border accent-primary"
                 />
                 <span>Enable illustrative scenario estimates when live provider data is unavailable</span>
               </label>
 
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <div className="space-y-1">
-                  <Label htmlFor="sc-gen-min">India General Search Min</Label>
-                  <Input
-                    id="sc-gen-min"
-                    type="number"
-                    min={100}
-                    value={scenarios.india_general_search_min}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_search_min: Number(e.target.value) || 0 })
-                    }
-                  />
+              {/* B2C Baseline Group */}
+              <div className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">
+                    India B2C Baseline
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    Defaults: Search 12,000–20,000 · Intent 8,000–15,000
+                  </span>
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-gen-max">India General Search Max</Label>
-                  <Input
-                    id="sc-gen-max"
-                    type="number"
-                    min={100}
-                    value={scenarios.india_general_search_max}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_search_max: Number(e.target.value) || 0 })
-                    }
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-gen-min">Search Volume Minimum</Label>
+                    <Input
+                      id="sc-gen-min"
+                      type="number"
+                      min={100}
+                      max={10000000}
+                      value={scenarios.india_general_search_min}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_general_search_min: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-gen-max">Search Volume Maximum</Label>
+                    <Input
+                      id="sc-gen-max"
+                      type="number"
+                      min={100}
+                      max={10000000}
+                      value={scenarios.india_general_search_max}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_general_search_max: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-gen-imin">Website Intent Minimum</Label>
+                    <Input
+                      id="sc-gen-imin"
+                      type="number"
+                      min={50}
+                      max={10000000}
+                      value={scenarios.india_general_intent_min}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_general_intent_min: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-gen-imax">Website Intent Maximum</Label>
+                    <Input
+                      id="sc-gen-imax"
+                      type="number"
+                      min={50}
+                      max={10000000}
+                      value={scenarios.india_general_intent_max}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_general_intent_max: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-gen-imin">India B2C Intent Min</Label>
-                  <Input
-                    id="sc-gen-imin"
-                    type="number"
-                    min={50}
-                    value={scenarios.india_general_intent_min}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_intent_min: Number(e.target.value) || 0 })
-                    }
-                  />
+              </div>
+
+              {/* B2B Baseline Group */}
+              <div className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">
+                    India B2B Baseline
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    Defaults: Search 6,000–10,000 · Intent 4,500–7,500
+                  </span>
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-gen-imax">India B2C Intent Max</Label>
-                  <Input
-                    id="sc-gen-imax"
-                    type="number"
-                    min={50}
-                    value={scenarios.india_general_intent_max}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_general_intent_max: Number(e.target.value) || 0 })
-                    }
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-b2b-min">Search Volume Minimum</Label>
+                    <Input
+                      id="sc-b2b-min"
+                      type="number"
+                      min={100}
+                      max={10000000}
+                      value={scenarios.india_b2b_search_min}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_b2b_search_min: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-b2b-max">Search Volume Maximum</Label>
+                    <Input
+                      id="sc-b2b-max"
+                      type="number"
+                      min={100}
+                      max={10000000}
+                      value={scenarios.india_b2b_search_max}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_b2b_search_max: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-b2b-imin">Website Intent Minimum</Label>
+                    <Input
+                      id="sc-b2b-imin"
+                      type="number"
+                      min={50}
+                      max={10000000}
+                      value={scenarios.india_b2b_intent_min}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_b2b_intent_min: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sc-b2b-imax">Website Intent Maximum</Label>
+                    <Input
+                      id="sc-b2b-imax"
+                      type="number"
+                      min={50}
+                      max={10000000}
+                      value={scenarios.india_b2b_intent_max}
+                      onChange={(e) => {
+                        setScenarioError(null);
+                        setScenarios({
+                          ...scenarios,
+                          india_b2b_intent_max: e.target.value === "" ? 0 : Number(e.target.value),
+                        });
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-b2b-min">India B2B Search Min</Label>
-                  <Input
-                    id="sc-b2b-min"
-                    type="number"
-                    min={100}
-                    value={scenarios.india_b2b_search_min}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_b2b_search_min: Number(e.target.value) || 0 })
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-b2b-max">India B2B Search Max</Label>
-                  <Input
-                    id="sc-b2b-max"
-                    type="number"
-                    min={100}
-                    value={scenarios.india_b2b_search_max}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_b2b_search_max: Number(e.target.value) || 0 })
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-b2b-imin">India B2B Intent Min</Label>
-                  <Input
-                    id="sc-b2b-imin"
-                    type="number"
-                    min={50}
-                    value={scenarios.india_b2b_intent_min}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_b2b_intent_min: Number(e.target.value) || 0 })
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sc-b2b-imax">India B2B Intent Max</Label>
-                  <Input
-                    id="sc-b2b-imax"
-                    type="number"
-                    min={50}
-                    value={scenarios.india_b2b_intent_max}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, india_b2b_intent_max: Number(e.target.value) || 0 })
-                    }
-                  />
-                </div>
+              </div>
+
+              {/* Lost Opportunity Share */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1">
                   <Label htmlFor="sc-lost-pmin">Lost Opportunity % Min (of Intent)</Label>
                   <Input
@@ -468,9 +574,13 @@ export function AdminView() {
                     min={10}
                     max={95}
                     value={scenarios.lost_opportunity_share_pct_min}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, lost_opportunity_share_pct_min: Number(e.target.value) || 10 })
-                    }
+                    onChange={(e) => {
+                      setScenarioError(null);
+                      setScenarios({
+                        ...scenarios,
+                        lost_opportunity_share_pct_min: e.target.value === "" ? 0 : Number(e.target.value),
+                      });
+                    }}
                   />
                 </div>
                 <div className="space-y-1">
@@ -481,17 +591,32 @@ export function AdminView() {
                     min={10}
                     max={95}
                     value={scenarios.lost_opportunity_share_pct_max}
-                    onChange={(e) =>
-                      setScenarios({ ...scenarios, lost_opportunity_share_pct_max: Number(e.target.value) || 10 })
-                    }
+                    onChange={(e) => {
+                      setScenarioError(null);
+                      setScenarios({
+                        ...scenarios,
+                        lost_opportunity_share_pct_max: e.target.value === "" ? 0 : Number(e.target.value),
+                      });
+                    }}
                   />
                 </div>
               </div>
 
-              <Button type="submit" size="sm" disabled={savingScenarios}>
-                {savingScenarios ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-                <span>Save Scenario Settings</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" size="sm" disabled={savingScenarios}>
+                  {savingScenarios ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                  <span>Save India Baseline Settings</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={savingScenarios}
+                  onClick={handleResetScenarioDefaults}
+                >
+                  Reset to Defaults
+                </Button>
+              </div>
             </form>
           ) : (
             <Skeleton className="h-28 w-full" />
