@@ -16,6 +16,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_var
 from app.db.session import dispose_engine
+from app.services.admin_bootstrap_service import bootstrap_admin_on_startup
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             settings.API_V1_PREFIX,
         )
         logger.info("Database target: %s", settings.safe_database_target())
+        if settings.BOOTSTRAP_ADMIN_EMAIL:
+            bootstrap_admin_on_startup(settings)
         yield
         dispose_engine()
         logger.info("Shutdown complete for %s", settings.APP_NAME)

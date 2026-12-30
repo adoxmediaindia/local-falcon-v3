@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # Optional Redis cache URL (falls back to process memory TTL cache in local dev)
     REDIS_URL: str | None = None
 
+    # Optional one-time admin bootstrap (startup-only; no HTTP endpoint exposed)
+    BOOTSTRAP_ADMIN_EMAIL: str | None = None
+
     # Demand engine defaults (admin-editable at runtime in system_settings)
     DEFAULT_DEMAND_MULTIPLIER: float = Field(default=0.70, gt=0.0, le=1.0)
     ESTIMATION_METHOD_VERSION: str = "v1.0"
@@ -195,6 +198,23 @@ class Settings(BaseSettings):
             return None
         cleaned = str(value).strip()
         return cleaned or None
+
+    @field_validator("BOOTSTRAP_ADMIN_EMAIL", mode="before")
+    @classmethod
+    def normalize_bootstrap_admin_email(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("BOOTSTRAP_ADMIN_EMAIL must be a string.")
+        cleaned = value.strip().lower()
+        if not cleaned:
+            return None
+        if any(ch.isspace() or ch in ",;" for ch in cleaned):
+            raise ValueError("BOOTSTRAP_ADMIN_EMAIL must be a single valid email address.")
+        local, sep, domain = cleaned.partition("@")
+        if not sep or not local or "@" in domain or "." not in domain or domain.startswith(".") or domain.endswith("."):
+            raise ValueError("BOOTSTRAP_ADMIN_EMAIL must be a single valid email address.")
+        return cleaned
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
